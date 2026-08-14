@@ -169,6 +169,23 @@ class WorkerOrchestrator {
       );
     }
 
+    // Audit log scan cycle in database
+    const now = new Date().toISOString();
+    try {
+      db.prepare(`
+        INSERT INTO audit_logs (
+          id, timestamp, worker_name, action, target_id, actor, policy_check_result, reason, metadata
+        ) VALUES (?, ?, 'WorkerOrchestrator', 'SCAN_CYCLE_COMPLETED', 'system-adapters', 'AUTONOMOUS_AGENT', 'PASS', ?, ?)
+      `).run(
+        `audit-${Math.random().toString(36).slice(2, 9)}`,
+        now,
+        `Polled all live adapters. Discovered ${discovery.discoveredCount} candidates, verified ${discovery.verifiedCount} zero-cash opportunities.`,
+        JSON.stringify({ discovered: discovery.discoveredCount, verified: discovery.verifiedCount })
+      );
+    } catch (e) {
+      // Ignore
+    }
+
     return { discovery, execution: executionResults, payout };
   }
 }
