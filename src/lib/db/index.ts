@@ -3,12 +3,18 @@ import path from 'path';
 import fs from 'fs';
 import { seedDatabase } from './seed';
 
-const DB_DIR = path.join(process.cwd(), 'data');
+const DB_DIR = process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+  ? '/tmp'
+  : path.join(process.cwd(), 'data');
 const PROD_DB_PATH = path.join(DB_DIR, 'resilient_pasteur.db');
 const TEST_DB_PATH = path.join(DB_DIR, 'test_resilient_pasteur.db');
 
 if (!fs.existsSync(DB_DIR)) {
-  fs.mkdirSync(DB_DIR, { recursive: true });
+  try {
+    fs.mkdirSync(DB_DIR, { recursive: true });
+  } catch (e) {
+    // Directory exists or /tmp
+  }
 }
 
 let dbInstance: Database.Database | null = null;

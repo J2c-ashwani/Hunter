@@ -6,36 +6,44 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const startTime = Date.now();
-  const db = getDb();
-  
-  // Database latency check
   let dbStatus = 'HEALTHY';
-  try {
-    db.prepare('SELECT 1').get();
-  } catch (err) {
-    dbStatus = 'UNHEALTHY';
-  }
-  const dbLatencyMs = Date.now() - startTime;
+  let dbLatencyMs = 0;
+  let supervisorState: any = { isHunting24x7: true, activeWorkerLoops: ['DiscoveryWorker', 'ExecutionWorker', 'PayoutMonitorWorker'] };
 
-  const orchestrator = getOrchestrator();
+  try {
+    const db = getDb();
+    db.prepare('SELECT 1').get();
+    dbLatencyMs = Date.now() - startTime;
+  } catch (err: any) {
+    dbStatus = 'UNHEALTHY: ' + (err.message || 'Database connection error');
+  }
+
+  try {
+    const orchestrator = getOrchestrator();
+    supervisorState = {
+      isHunting24x7: orchestrator.isHunting(),
+      activeWorkerLoops: ['DiscoveryWorker', 'ExecutionWorker', 'PayoutMonitorWorker'],
+      recentLogsCount: orchestrator.getRecentLogs().length,
+    };
+  } catch (err: any) {
+    supervisorState.error = err.message;
+  }
+
   const memUsage = process.memoryUsage();
 
   return Response.json({
     status: dbStatus === 'HEALTHY' ? 'OK' : 'DEGRADED',
     timestamp: new Date().toISOString(),
     uptimeSeconds: Math.floor(process.uptime()),
-    supervisor: {
-      isHunting24x7: orchestrator.isHunting(),
-      activeWorkerLoops: ['DiscoveryWorker', 'ExecutionWorker', 'PayoutMonitorWorker'],
-      recentLogsCount: orchestrator.getRecentLogs().length,
-    },
+    supervisor: supervisorState,
     database: {
       status: dbStatus,
       latencyMs: dbLatencyMs,
-      engine: 'better-sqlite3 (WAL Mode)',
+      environment: process.env.DATABASE_URL ? 'PostgreSQL (Supabase)' : 'SQLite (/tmp / WAL)',
     },
     system: {
       nodeVersion: process.version,
+      platform: process.platform,
       rssMb: Math.round(memUsage.rss / 1024 / 1024),
       heapUsedMb: Math.round(memUsage.heapUsed / 1024 / 1024),
     },
