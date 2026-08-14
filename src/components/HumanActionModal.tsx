@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Opportunity } from '@/types';
-import { UserCheck, ShieldCheck, AlertCircle, Check, X, FileText, Lock, FileSignature } from 'lucide-react';
+import { UserCheck, ShieldCheck, AlertCircle, ExternalLink, Lock, FileSignature, X } from 'lucide-react';
 
 interface HumanActionModalProps {
   opportunity: Opportunity;
@@ -27,7 +27,6 @@ export function HumanActionModal({
 
   if (!isOpen) return null;
 
-  const canProceedToStep2 = true;
   const isFormComplete =
     agreePerjury &&
     agreeZeroCost &&
@@ -53,7 +52,7 @@ export function HumanActionModal({
           swornDeclarationAgreed: agreePerjury,
           zeroCostConfirmed: agreeZeroCost,
           purposeCodeAcknowledged: agreePurposeCode,
-          purposeCode: opp.payoutPurposeCode || 'P1505',
+          purposeCode: opp.payoutPurposeCode || 'P0802',
           timestamp: new Date().toISOString(),
         }),
       });
@@ -126,7 +125,7 @@ export function HumanActionModal({
                 <div>
                   <span className="text-slate-500">RBI Purpose Code:</span>{' '}
                   <span className="text-amber-300 font-bold">
-                    {opp.payoutPurposeCode || 'P1505'}
+                    {opp.payoutPurposeCode || 'P0802'}
                   </span>
                 </div>
                 <div>
@@ -138,12 +137,26 @@ export function HumanActionModal({
                   <span className="text-emerald-400 font-bold">$0.00 (Zero)</span>
                 </div>
               </div>
+
+              {/* Direct External Portal Link */}
+              <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between font-sans">
+                <span className="text-slate-400 text-[11px]">Official Source Portal:</span>
+                <a
+                  href={opp.sourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 border border-blue-500/40 text-xs font-semibold flex items-center gap-1.5 transition"
+                >
+                  <span>Open {opp.sourceDomain} Portal</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
             </div>
 
             <div className="p-3.5 rounded-lg bg-amber-950/30 border border-amber-800/40 text-[11px] text-amber-300 leading-relaxed font-sans flex items-start gap-2.5">
               <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
               <span>
-                <strong>Deliberate Consent Protection:</strong> The system strictly prohibits automated submission for legal declarations, tax certifications, or sworn statements. Please verify the submission data above before proceeding to the digital sign-off.
+                <strong>Deliberate Consent Protection:</strong> The system strictly prohibits automated submission for legal declarations, tax certifications, or court restitution claims. Please review the official portal above before proceeding to the digital sign-off.
               </span>
             </div>
 
@@ -158,7 +171,7 @@ export function HumanActionModal({
               <button
                 type="button"
                 onClick={() => setStep(2)}
-                className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-950 transition"
+                className="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-lg shadow-amber-950 transition"
               >
                 Proceed to Sworn Sign-off →
               </button>
@@ -173,7 +186,7 @@ export function HumanActionModal({
                   type="checkbox"
                   checked={agreePerjury}
                   onChange={(e) => setAgreePerjury(e.target.checked)}
-                  className="mt-1 w-4 h-4 rounded bg-slate-800 border-slate-700 text-emerald-500 focus:ring-emerald-500"
+                  className="mt-1 w-4 h-4 rounded bg-slate-800 border-slate-700 text-amber-500 focus:ring-amber-500"
                 />
                 <div className="text-slate-300 text-xs leading-snug">
                   <strong className="text-slate-100 block mb-0.5">
@@ -188,7 +201,7 @@ export function HumanActionModal({
                   type="checkbox"
                   checked={agreeZeroCost}
                   onChange={(e) => setAgreeZeroCost(e.target.checked)}
-                  className="mt-1 w-4 h-4 rounded bg-slate-800 border-slate-700 text-emerald-500 focus:ring-emerald-500"
+                  className="mt-1 w-4 h-4 rounded bg-slate-800 border-slate-700 text-amber-500 focus:ring-amber-500"
                 />
                 <div className="text-slate-300 text-xs leading-snug">
                   <strong className="text-slate-100 block mb-0.5">
@@ -203,13 +216,13 @@ export function HumanActionModal({
                   type="checkbox"
                   checked={agreePurposeCode}
                   onChange={(e) => setAgreePurposeCode(e.target.checked)}
-                  className="mt-1 w-4 h-4 rounded bg-slate-800 border-slate-700 text-emerald-500 focus:ring-emerald-500"
+                  className="mt-1 w-4 h-4 rounded bg-slate-800 border-slate-700 text-amber-500 focus:ring-amber-500"
                 />
                 <div className="text-slate-300 text-xs leading-snug">
                   <strong className="text-slate-100 block mb-0.5">
                     3. Cross-Border Remittance Classification
                   </strong>
-                  I acknowledge cross-border payment routing to my verified PayPal / linked bank account under Purpose Code <span className="font-mono font-bold text-amber-300">{opp.payoutPurposeCode || 'P1505'}</span>.
+                  I acknowledge cross-border payment routing to my verified PayPal / linked bank account under Purpose Code <span className="font-mono font-bold text-amber-300">{opp.payoutPurposeCode || 'P0802'}</span>.
                 </div>
               </label>
             </div>
@@ -217,7 +230,7 @@ export function HumanActionModal({
             {/* Digital Signature Input */}
             <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
               <label className="block text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <FileSignature className="w-4 h-4 text-emerald-400" />
+                <FileSignature className="w-4 h-4 text-amber-400" />
                 <span>Type Full Name as Digital Signature:</span>
               </label>
               <input
@@ -225,7 +238,7 @@ export function HumanActionModal({
                 value={digitalSignature}
                 onChange={(e) => setDigitalSignature(e.target.value)}
                 placeholder="e.g. Ashwani Kumar"
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-slate-100 font-mono text-xs focus:border-emerald-500 focus:outline-none"
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-slate-100 font-mono text-xs focus:border-amber-500 focus:outline-none"
               />
             </div>
 
@@ -259,7 +272,7 @@ export function HumanActionModal({
                   type="button"
                   onClick={handleSubmitAction}
                   disabled={!isFormComplete || isSubmitting}
-                  className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-950 flex items-center gap-2 transition disabled:opacity-50"
+                  className="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-lg shadow-amber-950 flex items-center gap-2 transition disabled:opacity-50"
                 >
                   <ShieldCheck className="w-4 h-4" />
                   <span>{isSubmitting ? 'Transmitting Claim...' : 'Authorize & Transmit Claim'}</span>

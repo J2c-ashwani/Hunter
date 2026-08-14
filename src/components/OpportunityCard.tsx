@@ -4,20 +4,28 @@ import React from 'react';
 import Link from 'next/link';
 import { Opportunity } from '@/types';
 import { StatusBadge, PriorityBadge } from './StatusBadge';
-import { Clock, DollarSign, ArrowRight, ShieldCheck, Zap, UserCheck, AlertCircle } from 'lucide-react';
+import { Clock, Zap, UserCheck } from 'lucide-react';
 
 interface OpportunityCardProps {
   opportunity: Opportunity;
   onClaim?: (id: string) => void;
+  onVerify?: (opp: Opportunity) => void;
   isClaiming?: boolean;
 }
 
-export function OpportunityCard({ opportunity: opp, onClaim, isClaiming = false }: OpportunityCardProps) {
-  const isReady = opp.status === 'READY';
-  const isHumanRequired = opp.status === 'HUMAN_REQUIRED';
+export function OpportunityCard({
+  opportunity: opp,
+  onClaim,
+  onVerify,
+  isClaiming = false,
+}: OpportunityCardProps) {
+  const requiresHuman = opp.status === 'HUMAN_REQUIRED' || opp.automationStatus === 'AUTOMATION_PROHIBITED';
+  const isAutoReady = opp.status === 'READY' && opp.automationStatus === 'AUTOMATION_ALLOWED';
 
   return (
-    <div className="p-5 rounded-xl bg-[#0f172a]/80 border border-slate-800/80 hover:border-slate-700 transition-all shadow-md flex flex-col justify-between group">
+    <div className={`p-5 rounded-xl bg-[#0f172a]/80 border transition-all shadow-md flex flex-col justify-between group ${
+      requiresHuman ? 'border-amber-500/40 hover:border-amber-500/70' : 'border-slate-800/80 hover:border-slate-700'
+    }`}>
       <div>
         {/* Top bar: Category + Priority + Urgency */}
         <div className="flex items-center justify-between gap-2 mb-3">
@@ -86,7 +94,16 @@ export function OpportunityCard({ opportunity: opp, onClaim, isClaiming = false 
             Dossier
           </Link>
 
-          {isReady && onClaim && (
+          {requiresHuman ? (
+            <button
+              onClick={() => (onVerify ? onVerify(opp) : onClaim ? onClaim(opp.id) : null)}
+              disabled={isClaiming}
+              className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-[0_0_10px_rgba(245,158,11,0.3)] transition disabled:opacity-50"
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              <span>Verify & Claim</span>
+            </button>
+          ) : isAutoReady && onClaim ? (
             <button
               onClick={() => onClaim(opp.id)}
               disabled={isClaiming}
@@ -95,17 +112,7 @@ export function OpportunityCard({ opportunity: opp, onClaim, isClaiming = false 
               <Zap className="w-3.5 h-3.5" />
               <span>{isClaiming ? 'Claiming...' : 'Claim'}</span>
             </button>
-          )}
-
-          {isHumanRequired && (
-            <Link
-              href="/human-required"
-              className="px-3 py-1.5 rounded-lg bg-amber-600/90 hover:bg-amber-500 text-white font-semibold text-xs flex items-center gap-1.5 shadow-[0_0_10px_rgba(245,158,11,0.3)] transition"
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              <span>Verify</span>
-            </Link>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

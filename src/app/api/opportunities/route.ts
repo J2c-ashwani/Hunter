@@ -1,4 +1,4 @@
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
@@ -11,14 +11,20 @@ export async function GET(req: NextRequest) {
   const category = searchParams.get('category');
   const tier = searchParams.get('tier');
   const search = searchParams.get('search');
-  const sortBy = searchParams.get('sortBy') || 'priority_score'; // 'money_per_minute', 'reward_amount', 'priority_score', 'created_at'
+  const sortBy = searchParams.get('sortBy') || 'priority_score';
 
   let sql = 'SELECT * FROM opportunities WHERE 1=1';
   const params: any[] = [];
 
   if (status) {
-    sql += ' AND status = ?';
-    params.push(status);
+    if (status === 'HUMAN_REQUIRED') {
+      sql += " AND (status = 'HUMAN_REQUIRED' OR automation_status = 'AUTOMATION_PROHIBITED')";
+    } else if (status === 'READY') {
+      sql += " AND status = 'READY' AND automation_status = 'AUTOMATION_ALLOWED'";
+    } else {
+      sql += ' AND status = ?';
+      params.push(status);
+    }
   }
 
   if (category) {
@@ -65,25 +71,29 @@ export async function GET(req: NextRequest) {
     sourceDomain: r.source_domain,
     sourceType: r.source_type,
     description: r.description,
-    rewardAmount: r.reward_amount,
+    rewardAmount: Number(r.reward_amount),
     rewardCurrency: r.reward_currency,
-    netUsdEquivalent: r.net_usd_equivalent,
+    netUsdEquivalent: Number(r.net_usd_equivalent),
     estimatedTimeSeconds: r.estimated_time_seconds,
-    cashRequired: r.cash_required,
+    cashRequired: Number(r.cash_required),
     negotiationRequired: Boolean(r.negotiation_required),
     purchaseRequired: Boolean(r.purchase_required),
     eligibilityStatus: r.eligibility_status,
     automationStatus: r.automation_status,
     payoutMethod: r.payout_method,
+    payoutPurposeCode: r.payout_purpose_code || 'P0802',
+    externalSubmissionEndpoint: r.external_submission_endpoint,
+    externalReference: r.external_reference,
+    payoutTransactionId: r.payout_transaction_id,
     deadline: r.deadline,
     urgency: r.urgency,
-    legitimacyScore: r.legitimacy_score,
-    eligibilityScore: r.eligibility_score,
-    payoutCertainty: r.payout_certainty,
-    riskScore: r.risk_score,
-    expectedNetValue: r.expected_net_value,
-    moneyPerMinute: r.money_per_minute,
-    priorityScore: r.priority_score,
+    legitimacyScore: Number(r.legitimacy_score),
+    eligibilityScore: Number(r.eligibility_score),
+    payoutCertainty: Number(r.payout_certainty),
+    riskScore: Number(r.risk_score),
+    expectedNetValue: Number(r.expected_net_value),
+    moneyPerMinute: Number(r.money_per_minute),
+    priorityScore: Number(r.priority_score),
     priorityTier: r.priority_tier,
     status: r.status,
     statusReason: r.status_reason,
@@ -96,5 +106,8 @@ export async function GET(req: NextRequest) {
     updatedAt: r.updated_at,
   }));
 
-  return Response.json({ opportunities, count: opportunities.length });
+  return NextResponse.json({
+    count: opportunities.length,
+    opportunities,
+  });
 }

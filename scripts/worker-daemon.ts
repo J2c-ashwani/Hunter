@@ -4,6 +4,25 @@
  * Strategy: AUTONOMOUS-FIRST CASH CAPTURE (Zero-Touch Normal Operation)
  */
 
+import fs from 'fs';
+import path from 'path';
+
+// Auto-load .env.local if present
+const envLocalPath = path.join(process.cwd(), '.env.local');
+if (fs.existsSync(envLocalPath)) {
+  const lines = fs.readFileSync(envLocalPath, 'utf8').split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx !== -1) {
+      const key = trimmed.slice(0, eqIdx).trim();
+      const val = trimmed.slice(eqIdx + 1).trim();
+      if (!process.env[key]) process.env[key] = val;
+    }
+  }
+}
+
 import { DiscoveryWorker } from '../src/lib/workers/discovery';
 import { ExecutionWorker } from '../src/lib/workers/execution';
 import { PayoutMonitorWorker } from '../src/lib/workers/payout-monitor';
@@ -12,10 +31,10 @@ import { getDb } from '../src/lib/db';
 
 console.log('================================================================');
 console.log('  RESILIENT PASTEUR: AUTONOMOUS-FIRST CASH CAPTURE DAEMON');
-console.log('  Mode: Headless 24/7 Cloud Supervisor');
-console.log('  Primary Path: DISCOVER -> VERIFY -> AUTO-EXECUTE -> AUTO-PAYOUT');
-console.log('  Exception Path: HUMAN_REQUIRED (<10% of traffic, KYC/Legal only)');
+console.log('  Mode: Headless 24/7 Cloud Supervisor (LIVE Experiment Mode)');
+console.log('  Primary Path: DISCOVER -> 10-GATE VERIFY -> AUTO-EXECUTE -> AUTO-PAYOUT');
 console.log('  Zero-Cash Hard Policy: ACTIVE ($0 Authorized Spending)');
+console.log('  Settlement Truth: CONFIRMED_RECEIVED only upon verified rail deposit');
 console.log('================================================================');
 
 const discoveryWorker = new DiscoveryWorker();
@@ -38,7 +57,7 @@ async function executeDaemonCycle() {
 
   try {
     // 1. DISCOVERY & POLICY VERIFICATION
-    console.log('[Daemon] 1. Ingesting & Verifying live source candidates...');
+    console.log('[Daemon] 1. Ingesting & Verifying live source candidates against 10 gates...');
     const discovery = await discoveryWorker.runDiscoveryCycle();
     console.log(`[Daemon] -> Discovered: ${discovery.discoveredCount} | Verified Legitimate: ${discovery.verifiedCount} | Scams Blocked: ${discovery.scamsRejectedCount}`);
 
@@ -60,7 +79,7 @@ async function executeDaemonCycle() {
       const claimResult = await executionWorker.executeClaim(opp.id);
       if (claimResult.success) {
         autoExecutedCount++;
-        console.log(`[Daemon]    ✓ Claim Accepted! Receipt: ${claimResult.receiptReference}`);
+        console.log(`[Daemon]    ✓ Claim Accepted! External Ref: ${claimResult.externalReference}`);
       } else {
         console.warn(`[Daemon]    ✗ Skipped: ${claimResult.error}`);
       }

@@ -20,6 +20,15 @@ export async function POST(
   const executionWorker = new ExecutionWorker();
   const result = await executionWorker.executeClaim(id, mode);
 
+  if (result.requiresHumanAction) {
+    return NextResponse.json({
+      success: false,
+      requiresHumanAction: true,
+      opportunityId: id,
+      error: result.error,
+    });
+  }
+
   if (!result.success) {
     return NextResponse.json({ success: false, error: result.error }, { status: 400 });
   }

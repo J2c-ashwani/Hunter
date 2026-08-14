@@ -62,12 +62,27 @@ export default function DashboardPage() {
   const handleClaim = async (oppId: string) => {
     setIsClaiming(true);
     try {
+      const targetOpp = opportunities.find((o) => o.id === oppId);
+      
+      // If already flagged as human required, open modal immediately
+      if (targetOpp && (targetOpp.status === 'HUMAN_REQUIRED' || targetOpp.automationStatus === 'AUTOMATION_PROHIBITED')) {
+        setSelectedHumanOpp(targetOpp);
+        setIsClaiming(false);
+        return;
+      }
+
       const res = await fetch(`/api/opportunities/${oppId}/claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
       });
       const data = await res.json();
-      if (res.ok) {
+
+      if (data.requiresHumanAction || data.error?.includes('HUMAN ACTION REQUIRED')) {
+        if (targetOpp) {
+          setSelectedHumanOpp(targetOpp);
+        }
+        setRefreshKey((k) => k + 1);
+      } else if (res.ok && data.success) {
         setRefreshKey((k) => k + 1);
       } else {
         alert(data.error || 'Execution failed.');
@@ -80,9 +95,12 @@ export default function DashboardPage() {
   };
 
   const readyP0Opps = opportunities.filter(
-    (o) => (o.status === 'READY' || o.status === 'ELIGIBLE') && (o.priorityTier === 'P0' || o.priorityTier === 'P1')
+    (o) => (o.status === 'READY' || o.status === 'ELIGIBLE' || o.status === 'HUMAN_REQUIRED') && 
+           (o.priorityTier === 'P0' || o.priorityTier === 'P1')
   );
-  const humanRequiredOpps = opportunities.filter((o) => o.status === 'HUMAN_REQUIRED');
+  const humanRequiredOpps = opportunities.filter(
+    (o) => o.status === 'HUMAN_REQUIRED' || o.automationStatus === 'AUTOMATION_PROHIBITED'
+  );
   const confirmedPayouts = opportunities.filter((o) => o.status === 'CONFIRMED_RECEIVED');
   const scamsIntercepted = opportunities.filter((o) => o.status === 'SCAM_SUSPECTED');
 
@@ -158,55 +176,51 @@ export default function DashboardPage() {
                 <h4 className="text-sm font-bold text-slate-100 flex items-center gap-2">
                   <span>Exception Queue: {humanRequiredOpps.length} Opportunities Require Legal / KYC Action</span>
                   <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-200 border border-amber-600/60">
-                    Hard Boundary
+                    HITL Gate
                   </span>
                 </h4>
                 <p className="text-xs text-slate-300">
-                  Legitimate reward detected but requires deliberate owner sworn statement or physical biometric verification.
+                  Court restitution / sworn identity claims paused to prevent ToS violations. Review and 1-click authorize.
                 </p>
               </div>
             </div>
 
             <Link
               href="/human-required"
-              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shrink-0 flex items-center gap-1.5 transition"
+              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shrink-0 flex items-center gap-1.5 shadow-md shadow-amber-950 transition"
             >
-              <span>Review Exception Queue</span>
+              <span>Review & Authorize ({humanRequiredOpps.length})</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
         )}
 
-        {/* Top 4 Performance Matrix Cards (Pure Real-Time Calculated Values) */}
+        {/* Core Metric Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <MetricCard
             title="Captured Today (Cleared)"
             value={`$${capturedToday.toFixed(2)}`}
-            subtitle={`PayPal: $${paypalCleared.toFixed(2)} | Bank: $${bankCleared.toFixed(2)}`}
-            delta={
-              benchmark > 0
-                ? `${((capturedToday / benchmark) * 100).toFixed(0)}% of $${benchmark.toFixed(0)} target`
-                : '$0 target'
-            }
-            isPositive={capturedToday > 0}
+            subtitle={`${((capturedToday / benchmark) * 100).toFixed(0)}% of $${benchmark} target`}
             icon={DollarSign}
             variant="emerald"
+            progress={(capturedToday / benchmark) * 100}
+            footerNote={`PayPal: $${paypalCleared.toFixed(2)} • Bank: $${bankCleared.toFixed(2)}`}
           />
 
           <MetricCard
             title="Pending Clearance"
             value={`$${pendingClearance.toFixed(2)}`}
-            subtitle="Auto-reconciling in background"
+            subtitle="Awaiting payment rail settlement"
             icon={Clock}
-            variant="blue"
+            variant="amber"
           />
 
           <MetricCard
-            title="Auto-Captured (Zero-Touch)"
-            value={autoCapturedCount}
-            subtitle="Completed with 0 clicks"
+            title="Autonomous Velocity"
+            value={`${autoCapturedCount} ops`}
+            subtitle="Executed in 0 clicks"
             icon={Zap}
-            variant="amber"
+            variant="cyan"
           />
 
           <MetricCard
@@ -214,20 +228,20 @@ export default function DashboardPage() {
             value={scamsIntercepted.length}
             subtitle="Advance-fee traps intercepted"
             icon={ShieldAlert}
-            variant="rose"
+            variant="purple"
           />
         </div>
 
-        {/* Main Grid: Left = Ready Opportunities, Right = Live Telemetry & Verified Payouts */}
+        {/* 2-Column Main Section */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left 2 Cols: High Priority Opportunities Queue */}
+          {/* Left 2 Cols: High Priority Queue */}
           <div className="lg:col-span-2 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-base text-slate-100 flex items-center gap-2">
+                <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
                   <Flame className="w-4 h-4 text-emerald-400" />
                   <span>High-Priority Opportunity Queue (P0 / P1)</span>
-                </h3>
+                </h2>
                 <p className="text-xs text-slate-400">
                   Pre-verified, zero-cash opportunities ranked by highest Money-per-Minute ($/min).
                 </p>
@@ -235,7 +249,7 @@ export default function DashboardPage() {
 
               <Link
                 href="/opportunities"
-                className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+                className="text-xs text-emerald-400 hover:text-emerald-300 font-mono flex items-center gap-1"
               >
                 <span>View All ({opportunities.length})</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -256,6 +270,7 @@ export default function DashboardPage() {
                     key={opp.id}
                     opportunity={opp}
                     onClaim={handleClaim}
+                    onVerify={(targetOpp) => setSelectedHumanOpp(targetOpp)}
                     isClaiming={isClaiming}
                   />
                 ))}
@@ -268,35 +283,33 @@ export default function DashboardPage() {
             <LiveHuntingTicker />
 
             {/* Confirmed Payouts Snippet */}
-            <div className="p-4 rounded-xl bg-[#0f172a]/70 border border-slate-800/80 space-y-3">
+            <div className="p-5 rounded-xl bg-slate-900/60 border border-slate-800/80 space-y-3">
               <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold font-mono uppercase tracking-wider text-slate-300 flex items-center gap-2">
+                <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
                   <Wallet className="w-4 h-4 text-emerald-400" />
                   <span>Recent Confirmed Payouts</span>
-                </h4>
+                </h3>
                 <Link
                   href="/payouts"
-                  className="text-[11px] text-emerald-400 hover:underline font-mono"
+                  className="text-[11px] text-emerald-400 hover:text-emerald-300 font-mono flex items-center gap-1"
                 >
-                  Ledger →
+                  <span>Ledger →</span>
                 </Link>
               </div>
 
               {confirmedPayouts.length === 0 ? (
-                <div className="text-xs text-slate-500 py-4 text-center font-mono">
+                <div className="py-6 text-center text-xs text-slate-500 font-mono">
                   No confirmed payouts recorded yet today.
                 </div>
               ) : (
-                <div className="space-y-2">
-                  {confirmedPayouts.slice(0, 3).map((p) => (
+                <div className="space-y-2 max-h-48 overflow-y-auto">
+                  {confirmedPayouts.map((p) => (
                     <div
                       key={p.id}
-                      className="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800/60 flex items-center justify-between text-xs font-mono"
+                      className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800/80 flex items-center justify-between text-xs font-mono"
                     >
-                      <div>
-                        <div className="text-slate-200 font-medium truncate max-w-[180px]">
-                          {p.title}
-                        </div>
+                      <div className="truncate max-w-[160px]">
+                        <div className="text-slate-200 font-bold truncate">{p.title}</div>
                         <div className="text-[10px] text-slate-500">
                           {p.payoutMethod} • Verified
                         </div>
