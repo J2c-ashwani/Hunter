@@ -3,22 +3,9 @@
  * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
  */
 
-import { LedgerBucket, LedgerEntry, PayoutMethodType } from '@/types';
+import { LedgerBucket, LedgerEntry, LedgerSummary, PayoutMethodType } from '@/types';
 import { getDb } from '../db';
 import { randomUUID } from 'crypto';
-
-export interface LedgerSummary {
-  discoveredValueUsd: number;
-  eligibleValueUsd: number;
-  attemptedValueUsd: number;
-  pendingValueUsd: number;
-  confirmedReceivedUsd: number;
-  failedValueUsd: number;
-  rejectedValueUsd: number;
-  totalFeesUsd: number;
-  netClearedUsd: number;
-  totalEntriesCount: number;
-}
 
 export class LedgerEngine {
   /**
