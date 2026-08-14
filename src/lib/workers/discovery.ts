@@ -188,19 +188,23 @@ export class DiscoveryWorker {
               id, title, category, source_url, source_domain, source_type, description,
               reward_amount, reward_currency, net_usd_equivalent, estimated_time_seconds,
               cash_required, negotiation_required, purchase_required, eligibility_status,
-              automation_status, payout_method, payout_purpose_code, deadline, urgency, legitimacy_score,
+              automation_status, payout_method, payout_purpose_code, external_submission_endpoint,
+              deadline, urgency, legitimacy_score,
               eligibility_score, payout_certainty, risk_score, expected_net_value,
               money_per_minute, priority_score, priority_tier, status, status_reason,
               human_action_required_reason, human_action_instructions,
               first_seen_at, last_verified_at, expires_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             oppId, candidate.rawTitle, candidate.category, candidate.sourceUrl, candidate.sourceDomain,
             candidate.sourceType, candidate.rawText.trim().slice(0, 400), candidate.claimedRewardAmount,
             candidate.rewardCurrency, score.calculationBreakdown.grossRewardUsd, candidate.estimatedTimeSeconds,
             0, 0, 0, eligibility.status,
-            verification.extractedTerms.automationAllowed ? 'AUTOMATION_ALLOWED' : 'AUTOMATION_PROHIBITED',
-            candidate.payoutMethod, purposeClassification.purposeCode, candidate.deadline || null, urgency,
+            candidate.automationAllowed !== undefined
+              ? (candidate.automationAllowed ? 'AUTOMATION_ALLOWED' : 'AUTOMATION_PROHIBITED')
+              : (verification.extractedTerms.automationAllowed ? 'AUTOMATION_ALLOWED' : 'AUTOMATION_PROHIBITED'),
+            candidate.payoutMethod, purposeClassification.purposeCode, candidate.officialSubmissionEndpoint || null,
+            candidate.deadline || null, urgency,
             score.legitimacyScore, score.eligibilityScore, score.payoutCertainty, score.riskScore,
             score.expectedNetValue, score.moneyPerMinute, score.priorityScore, score.priorityTier,
             status, verification.reason, humanActionReason, humanActionInstructions,

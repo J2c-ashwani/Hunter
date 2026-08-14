@@ -15,9 +15,10 @@ describe('End-to-End Autonomous Opportunity Capture Pipeline', () => {
         {
           ghsa_id: 'GHSA-2026-pasteur-e2e-01',
           summary: 'Zero-cost security advisory remediation',
-          severity: 'HIGH',
+          severity: 'high',
           html_url: 'https://github.com/advisories/GHSA-2026-pasteur-e2e-01',
           description: 'Predetermined developer bounty $65 for qualifying patch. Zero cash required.',
+          vulnerabilities: [{ package: { ecosystem: 'npm', name: 'sample-pkg' } }],
         },
       ]),
       headers: {},
@@ -33,10 +34,10 @@ describe('End-to-End Autonomous Opportunity Capture Pipeline', () => {
 
     expect(discoveryResult.discoveredCount).toBeGreaterThanOrEqual(0);
 
-    // 2. Find a ready opportunity
+    // 2. Find a ready opportunity that allows autonomous execution
     const readyOpp = db.prepare(`
       SELECT * FROM opportunities
-      WHERE status = 'READY' AND cash_required = 0
+      WHERE status = 'READY' AND automation_status = 'AUTOMATION_ALLOWED' AND cash_required = 0
       ORDER BY priority_score DESC
       LIMIT 1
     `).get() as any;
@@ -49,7 +50,7 @@ describe('End-to-End Autonomous Opportunity Capture Pipeline', () => {
     const claimResult = await executionWorker.executeClaim(readyOpp.id, 'DRY_RUN');
 
     expect(claimResult.success).toBe(true);
-    expect(claimResult.receiptReference).toBeDefined();
+    expect(claimResult.externalReference).toBeDefined();
 
     // 4. Verify Ledger Record
     const ledger = LedgerEngine.getLedgerSummary();

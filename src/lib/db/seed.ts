@@ -20,7 +20,7 @@ export function seedDatabase(db: Database.Database) {
   // 1. Initialize Single Authorized Owner Profile (from environment / verified identity)
   const ownerId = 'owner-pasteur-001';
   db.prepare(`
-    INSERT INTO owner_profile (
+    INSERT OR IGNORE INTO owner_profile (
       id, full_name, email, country, region, jurisdictions, languages,
       paypal_email, paypal_kyc_verified, bank_account_configured,
       bank_routing_details_masked, tax_pan_provided, purpose_code,
@@ -47,7 +47,7 @@ export function seedDatabase(db: Database.Database) {
 
   // 2. Initialize System Settings
   db.prepare(`
-    INSERT INTO system_settings (
+    INSERT OR IGNORE INTO system_settings (
       id, dry_run_mode, live_execution_enabled, auto_execution_enabled,
       emergency_stop, daily_benchmark_usd, continuous_hunting_enabled,
       scan_interval_seconds, auto_execution_p0_only, max_execution_time_minutes,
@@ -109,7 +109,7 @@ export function seedDatabase(db: Database.Database) {
 
   for (const ad of adapters) {
     db.prepare(`
-      INSERT INTO source_adapters (
+      INSERT OR IGNORE INTO source_adapters (
         id, name, category, source_domain, status, rate_limit_per_minute,
         consecutive_failures, last_scanned_at, total_opportunities_found,
         total_yield_usd, created_at, updated_at

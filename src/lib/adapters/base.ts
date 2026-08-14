@@ -21,6 +21,22 @@ export interface SourceCandidate {
   requiresNegotiation: boolean;
   payoutMethod: string;
   deadline?: string | null;
+  
+  // Real Execution Metadata
+  officialSubmissionEndpoint?: string;
+  isAuthorizedFundedProgram?: boolean;
+  programScopeVerified?: boolean;
+  automationAllowed?: boolean;
+}
+
+export interface ClaimExecutionResult {
+  success: boolean;
+  externalSubmissionEndpoint?: string;
+  externalReference?: string; // Official external reference returned by third-party platform
+  responsePayload?: string;
+  errorMessage?: string;
+  requiresHumanAction?: boolean;
+  humanActionReason?: string;
 }
 
 export abstract class BaseSourceAdapter {
@@ -63,10 +79,5 @@ export abstract class BaseSourceAdapter {
   abstract executePermittedClaim(
     opp: Opportunity,
     mode: 'DRY_RUN' | 'LIVE'
-  ): Promise<{
-    success: boolean;
-    receiptReference?: string;
-    responsePayload?: string;
-    errorMessage?: string;
-  }>;
+  ): Promise<ClaimExecutionResult>;
 }

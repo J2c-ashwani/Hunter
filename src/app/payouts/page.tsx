@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { MetricCard } from '@/components/MetricCard';
-import { LedgerSummary, LedgerEntry } from '@/types';
+import { LedgerSummary, LedgerEntry, UnmatchedPayment } from '@/types';
 import {
   WalletCards,
   DollarSign,
@@ -11,12 +11,15 @@ import {
   Download,
   RefreshCw,
   CreditCard,
-  ShieldCheck,
+  Send,
+  AlertCircle,
+  HelpCircle,
 } from 'lucide-react';
 
 export default function PayoutLedgerPage() {
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [unmatched, setUnmatched] = useState<UnmatchedPayment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   const fetchLedger = async () => {
@@ -26,6 +29,7 @@ export default function PayoutLedgerPage() {
       const data = await res.json();
       setSummary(data.summary);
       setEntries(data.entries || []);
+      setUnmatched(data.unmatched || []);
     } catch (err) {
       console.error('Error fetching ledger:', err);
     } finally {
@@ -39,7 +43,7 @@ export default function PayoutLedgerPage() {
 
   const handleExportCsv = () => {
     if (entries.length === 0) return;
-    const headers = ['ID', 'Timestamp', 'Bucket', 'Gross', 'Fees', 'Net USD', 'Payout Rail', 'Reference', 'Notes'];
+    const headers = ['Internal ID', 'Timestamp', 'Bucket', 'Gross', 'Fees', 'Net USD', 'Payout Rail', 'External Reference', 'Payout Tx ID', 'Notes'];
     const rows = entries.map((e) => [
       e.id,
       e.timestamp,
@@ -48,7 +52,8 @@ export default function PayoutLedgerPage() {
       e.fees,
       e.netUsdEquivalent,
       e.payoutMethod,
-      e.transactionReference || '',
+      `"${e.externalReference || ''}"`,
+      `"${e.payoutTransactionId || ''}"`,
       `"${e.notes || ''}"`,
     ]);
 
@@ -73,7 +78,7 @@ export default function PayoutLedgerPage() {
             <span>Double-Entry Financial Ledger & Payouts</span>
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Immutable financial records distinguishing pending reward claims from verified cleared funds.
+            Strict multi-rail accounting: Discovered → Eligible → Submitted → Payout Pending → Confirmed Received.
           </p>
         </div>
 
@@ -103,17 +108,25 @@ export default function PayoutLedgerPage() {
         <MetricCard
           title="Confirmed Received"
           value={`$${(summary?.confirmedReceivedUsd || 0).toFixed(2)}`}
-          subtitle="Real cleared money in account"
+          subtitle="Real cleared money verified on rail"
           icon={CheckCircle}
           variant="emerald"
         />
 
         <MetricCard
-          title="Pending Clearance"
-          value={`$${(summary?.pendingValueUsd || 0).toFixed(2)}`}
-          subtitle="Submitted claims awaiting settlement"
-          icon={Clock}
+          title="Submitted & Pending"
+          value={`$${((summary?.submittedValueUsd || 0) + (summary?.pendingValueUsd || 0)).toFixed(2)}`}
+          subtitle="Submitted claims awaiting rail clearance"
+          icon={Send}
           variant="blue"
+        />
+
+        <MetricCard
+          title="Unmatched Rail Deposits"
+          value={`$${(summary?.unmatchedValueUsd || 0).toFixed(2)}`}
+          subtitle="Rail deposits awaiting claim match"
+          icon={HelpCircle}
+          variant={summary?.unmatchedValueUsd ? 'amber' : 'default'}
         />
 
         <MetricCard
@@ -123,15 +136,20 @@ export default function PayoutLedgerPage() {
           icon={DollarSign}
           variant="default"
         />
-
-        <MetricCard
-          title="Transaction Fees Paid"
-          value={`$${(summary?.totalFeesUsd || 0).toFixed(2)}`}
-          subtitle="Rail processing deductions"
-          icon={CreditCard}
-          variant="rose"
-        />
       </div>
+
+      {/* Unmatched Payments Alert if present */}
+      {unmatched.length > 0 && (
+        <div className="p-4 rounded-xl bg-amber-950/40 border border-amber-800/80 space-y-2">
+          <div className="flex items-center gap-2 text-amber-300 text-xs font-bold font-mono">
+            <AlertCircle className="w-4 h-4" />
+            <span>PAYMENT_UNMATCHED DETECTED ({unmatched.length} Incoming Rail Deposits)</span>
+          </div>
+          <p className="text-[11px] text-amber-200/80 leading-relaxed">
+            The system detected incoming funds on a payout rail without explicit metadata matching an active claim. Funds are isolated here to prevent false revenue attribution.
+          </p>
+        </div>
+      )}
 
       {/* Double-Entry Ledger Table */}
       <div className="rounded-xl bg-[#0f172a] border border-slate-800 overflow-hidden shadow-lg space-y-2">
@@ -140,7 +158,7 @@ export default function PayoutLedgerPage() {
             Ledger Transaction Entries ({entries.length})
           </span>
           <span className="text-[11px] text-slate-500 font-mono">
-            Zero Cash Guarantee Enforced
+            Tripartite ID Provenance Enforced
           </span>
         </div>
 
@@ -150,18 +168,17 @@ export default function PayoutLedgerPage() {
               <tr>
                 <th className="p-3.5">Timestamp</th>
                 <th className="p-3.5">Bucket</th>
-                <th className="p-3.5">Gross</th>
-                <th className="p-3.5">Fees</th>
                 <th className="p-3.5">Net USD</th>
                 <th className="p-3.5">Payout Rail</th>
-                <th className="p-3.5">Reference ID</th>
+                <th className="p-3.5">External Reference</th>
+                <th className="p-3.5">Payout Tx ID</th>
                 <th className="p-3.5">Notes</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-slate-300">
               {entries.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-500">
+                  <td colSpan={7} className="p-8 text-center text-slate-500">
                     No ledger entries recorded yet.
                   </td>
                 </tr>
@@ -176,22 +193,25 @@ export default function PayoutLedgerPage() {
                         className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                           entry.bucket === 'RECEIVED_CONFIRMED'
                             ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800'
-                            : entry.bucket === 'PENDING_VALUE'
+                            : entry.bucket === 'SUBMITTED_VALUE' || entry.bucket === 'PENDING_VALUE'
                             ? 'bg-blue-950/80 text-blue-300 border border-blue-800'
+                            : entry.bucket === 'PAYMENT_UNMATCHED'
+                            ? 'bg-amber-950/80 text-amber-300 border border-amber-800'
                             : 'bg-slate-900 text-slate-400 border border-slate-800'
                         }`}
                       >
                         {entry.bucket}
                       </span>
                     </td>
-                    <td className="p-3.5 text-slate-300">${entry.grossAmount.toFixed(2)}</td>
-                    <td className="p-3.5 text-rose-400">${entry.fees.toFixed(2)}</td>
                     <td className="p-3.5 font-bold text-emerald-400">
                       ${entry.netUsdEquivalent.toFixed(2)}
                     </td>
                     <td className="p-3.5 text-slate-300">{entry.payoutMethod}</td>
+                    <td className="p-3.5 text-slate-300 text-[10px]">
+                      {entry.externalReference || '—'}
+                    </td>
                     <td className="p-3.5 text-slate-400 text-[10px]">
-                      {entry.transactionReference || '—'}
+                      {entry.payoutTransactionId || '—'}
                     </td>
                     <td className="p-3.5 text-slate-400 text-[11px] font-sans max-w-xs truncate">
                       {entry.notes || '—'}

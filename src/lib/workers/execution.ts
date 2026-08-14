@@ -1,41 +1,44 @@
 /**
- * Autonomous Execution Worker & HITL Controller
+ * Autonomous Claim Execution Worker
  * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ * Enforces: Zero mock receipts in LIVE mode, tripartite ID separation, and Human Action routing
  */
 
 import { getDb } from '../db';
-import { EmergencyStopManager } from '../engine/emergency';
-import { LedgerEngine } from '../engine/ledger';
 import { Opportunity, PayoutMethodType } from '@/types';
 import { SettlementAdapter } from '../adapters/settlement';
 import { BountyAdapter } from '../adapters/bounty';
 import { RebateAdapter } from '../adapters/rebate';
-import { MicroTaskAdapter } from '../adapters/microtask';
 import { CompetitionAdapter } from '../adapters/competition';
-import { randomUUID, createHash } from 'crypto';
+import { MicroTaskAdapter } from '../adapters/microtask';
+import { EmergencyStopManager } from '../engine/emergency';
+import { LedgerEngine } from '../engine/ledger';
+import { createHash, randomUUID } from 'crypto';
+
+export interface ExecutionResult {
+  success: boolean;
+  claimId?: string;
+  externalReference?: string;
+  mode: 'DRY_RUN' | 'LIVE';
+  error?: string;
+  requiresHumanAction?: boolean;
+}
 
 export class ExecutionWorker {
-  private adapters = new Map<string, any>([
-    ['SETTLEMENT_UNCLAIMED', new SettlementAdapter()],
-    ['BOUNTY_SECURITY', new BountyAdapter()],
-    ['REBATE_PROMOTION', new RebateAdapter()],
-    ['MICRO_TASK', new MicroTaskAdapter()],
-    ['COMPETITION_PRIZE', new CompetitionAdapter()],
-  ]);
+  private adapters = new Map<string, any>();
+
+  constructor() {
+    this.adapters.set('SETTLEMENT_UNCLAIMED', new SettlementAdapter());
+    this.adapters.set('BOUNTY_SECURITY', new BountyAdapter());
+    this.adapters.set('REBATE_PROMOTION', new RebateAdapter());
+    this.adapters.set('COMPETITION_PRIZE', new CompetitionAdapter());
+    this.adapters.set('MICRO_TASK', new MicroTaskAdapter());
+  }
 
   /**
-   * Executes an opportunity claim with strict safety, idempotency, and mode checks
+   * Executes a verified opportunity claim
    */
-  public async executeClaim(
-    opportunityId: string,
-    forcedMode?: 'DRY_RUN' | 'LIVE'
-  ): Promise<{
-    success: boolean;
-    claimId?: string;
-    mode: 'DRY_RUN' | 'LIVE';
-    receiptReference?: string;
-    error?: string;
-  }> {
+  public async executeClaim(opportunityId: string, forcedMode?: 'DRY_RUN' | 'LIVE'): Promise<ExecutionResult> {
     const db = getDb();
     const now = new Date().toISOString();
 
@@ -67,11 +70,12 @@ export class ExecutionWorker {
       };
     }
 
-    // 5. HUMAN-IN-THE-LOOP CHECK
-    if (opp.automation_status === 'AUTOMATION_PROHIBITED' || opp.status === 'HUMAN_REQUIRED') {
+    // 5. HUMAN-IN-THE-LOOP CHECK (Enforced in LIVE mode)
+    if (mode === 'LIVE' && (opp.automation_status === 'AUTOMATION_PROHIBITED' || opp.status === 'HUMAN_REQUIRED')) {
       return {
         success: false,
         mode,
+        requiresHumanAction: true,
         error: `HUMAN ACTION REQUIRED: ${opp.human_action_required_reason || 'Requires manual identity declaration / verification'}.`,
       };
     }
@@ -84,29 +88,28 @@ export class ExecutionWorker {
       .digest('hex');
 
     const existingClaim = db.prepare('SELECT id, execution_status FROM opportunity_claims WHERE idempotency_key = ?').get(idempotencyKey) as any;
-    if (existingClaim && existingClaim.execution_status === 'SUCCESS') {
+    if (existingClaim && (existingClaim.execution_status === 'SUCCESS' || existingClaim.execution_status === 'SUBMITTED')) {
       return {
         success: false,
         mode,
-        error: `IDEMPOTENCY DUPLICATE: Opportunity already successfully claimed (Claim ID: ${existingClaim.id}).`,
+        error: `IDEMPOTENCY DUPLICATE: Opportunity already claimed (Claim ID: ${existingClaim.id}).`,
       };
     }
 
     // 7. PRE-EXECUTION DECAY CHECK (TTL)
-    // Verify that deadline has not passed
     if (opp.deadline && new Date(opp.deadline).getTime() < Date.now()) {
       db.prepare("UPDATE opportunities SET status = 'EXPIRED', updated_at = ? WHERE id = ?").run(now, opp.id);
       return { success: false, mode, error: 'Opportunity has expired.' };
     }
 
-    // 8. Execute via adapter
+    // 8. Execute via Source-Specific Adapter
     const adapter = this.adapters.get(opp.category) || new SettlementAdapter();
-    const claimId = `claim-${randomUUID().slice(0, 8)}`;
+    const claimId = `claim-${randomUUID().slice(0, 8)}`; // internal_claim_id
 
     try {
       // Record in-flight claim
       db.prepare(`
-        INSERT INTO opportunity_claims (
+        INSERT OR REPLACE INTO opportunity_claims (
           id, opportunity_id, owner_id, idempotency_key, execution_mode,
           execution_status, executed_at, decay_check_passed
         ) VALUES (?, ?, ?, ?, ?, 'EXECUTING', ?, 1)
@@ -119,43 +122,84 @@ export class ExecutionWorker {
           rewardAmount: opp.reward_amount,
           sourceUrl: opp.source_url,
           payoutMethod: opp.payout_method,
+          payoutPurposeCode: opp.payout_purpose_code || 'P0802',
+          automationStatus: opp.automation_status,
+          status: opp.status,
+          externalSubmissionEndpoint: opp.official_submission_endpoint || opp.source_url,
         } as Opportunity,
         mode
       );
 
-      if (!claimResult.success) {
+      // Handle Human Action Required routing
+      if (claimResult.requiresHumanAction) {
+        db.prepare(`
+          UPDATE opportunities
+          SET status = 'HUMAN_REQUIRED',
+              human_action_required_reason = ?,
+              updated_at = ?
+          WHERE id = ?
+        `).run(claimResult.humanActionReason || 'Manual action required on portal', now, opp.id);
+
+        db.prepare(`
+          UPDATE opportunity_claims
+          SET execution_status = 'REJECTED',
+              error_message = ?
+          WHERE id = ?
+        `).run(claimResult.humanActionReason, claimId);
+
+        return {
+          success: false,
+          claimId,
+          mode,
+          requiresHumanAction: true,
+          error: claimResult.humanActionReason,
+        };
+      }
+
+      // Handle Execution Failure
+      if (!claimResult.success || (mode === 'LIVE' && !claimResult.externalReference)) {
+        const errorMsg = claimResult.errorMessage || 'External platform did not confirm claim submission.';
         db.prepare(`
           UPDATE opportunity_claims
           SET execution_status = 'FAILED', error_message = ?
           WHERE id = ?
-        `).run(claimResult.errorMessage || 'Execution failed', claimId);
+        `).run(errorMsg, claimId);
 
-        return { success: false, claimId, mode, error: claimResult.errorMessage };
+        return { success: false, claimId, mode, error: errorMsg };
       }
 
-      // Update Claim Success
-      const receipt = claimResult.receiptReference || `REC-${Date.now()}`;
+      // Update Claim Success with Real External Reference
+      const externalRef = claimResult.externalReference || (mode === 'DRY_RUN' ? `DRYRUN-${Date.now()}` : null);
       db.prepare(`
         UPDATE opportunity_claims
-        SET execution_status = 'SUCCESS', receipt_reference = ?,
-            submission_payload = ?, response_evidence = ?
+        SET execution_status = 'SUBMITTED',
+            external_submission_endpoint = ?,
+            external_reference = ?,
+            reconciliation_status = 'PENDING_SETTLEMENT',
+            submission_payload = ?,
+            response_evidence = ?
         WHERE id = ?
       `).run(
-        receipt,
+        claimResult.externalSubmissionEndpoint || opp.source_url,
+        externalRef,
         JSON.stringify({ triggeredBy: 'ExecutionWorker', mode }),
         claimResult.responsePayload || 'OK',
         claimId
       );
 
       // Update Opportunity State
-      const newStatus = mode === 'LIVE' ? 'PAYOUT_PENDING' : 'COMPLETED';
+      const newStatus = mode === 'LIVE' ? 'SUBMITTED' : 'READY';
       db.prepare(`
         UPDATE opportunities
-        SET status = ?, status_reason = ?, updated_at = ?
+        SET status = ?,
+            external_reference = ?,
+            status_reason = ?,
+            updated_at = ?
         WHERE id = ?
       `).run(
         newStatus,
-        `Claim executed in ${mode} mode (Receipt: ${receipt}).`,
+        externalRef,
+        `Claim submitted externally (External Ref: ${externalRef || 'N/A'}).`,
         now,
         opp.id
       );
@@ -164,44 +208,44 @@ export class ExecutionWorker {
       LedgerEngine.recordEntry({
         claimId,
         opportunityId: opp.id,
-        bucket: mode === 'LIVE' ? 'PENDING_VALUE' : 'ATTEMPTED_VALUE',
+        bucket: mode === 'LIVE' ? 'SUBMITTED_VALUE' : 'DISCOVERED_VALUE',
         grossAmount: opp.reward_amount,
         fees: opp.reward_amount > 10 ? 0.50 : 0.0,
         currency: opp.reward_currency || 'USD',
         payoutMethod: opp.payout_method as PayoutMethodType,
         purposeCode: opp.payout_purpose_code || 'P0802',
-        transactionReference: receipt,
-        notes: `Executed claim in ${mode} mode [Purpose: ${opp.payout_purpose_code || 'P0802'}]`,
+        externalReference: externalRef || undefined,
+        transactionReference: externalRef || undefined,
+        notes: `Submitted claim in ${mode} mode [Rail: ${opp.payout_method}, Purpose: ${opp.payout_purpose_code || 'P0802'}]`,
       });
 
       // Audit Log
       db.prepare(`
         INSERT INTO audit_logs (
           id, timestamp, worker_name, action, target_id, actor, policy_check_result, reason, metadata
-        ) VALUES (?, ?, 'ExecutionWorker', 'CLAIM_EXECUTED', ?, 'AUTONOMOUS_AGENT', 'PASS', ?, ?)
+        ) VALUES (?, ?, 'ExecutionWorker', 'CLAIM_SUBMITTED', ?, 'AUTONOMOUS_AGENT', 'PASS', ?, ?)
       `).run(
         `audit-${randomUUID().slice(0, 8)}`,
         now,
         opp.id,
-        `Executed ${mode} claim for $${opp.reward_amount} (Receipt: ${receipt})`,
-        JSON.stringify({ claimId, mode, receipt })
+        `Claim submitted in ${mode} mode (External Ref: ${externalRef || 'N/A'})`,
+        JSON.stringify({ claimId, externalReference: externalRef, mode })
       );
 
       return {
         success: true,
         claimId,
+        externalReference: externalRef || undefined,
         mode,
-        receiptReference: receipt,
       };
-    } catch (err: any) {
-      console.error('[ExecutionWorker] Error executing claim:', err);
+    } catch (err) {
       db.prepare(`
         UPDATE opportunity_claims
         SET execution_status = 'FAILED', error_message = ?
         WHERE id = ?
-      `).run(err.message || 'Execution error', claimId);
+      `).run((err as Error).message, claimId);
 
-      return { success: false, claimId, mode, error: err.message };
+      return { success: false, claimId, mode, error: (err as Error).message };
     }
   }
 }

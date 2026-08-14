@@ -79,22 +79,21 @@ export default function DashboardPage() {
     }
   };
 
-  // Filter lists strictly from real database rows
   const readyP0Opps = opportunities.filter(
-    (o) => o.status === 'READY' && (o.priorityTier === 'P0' || o.priorityTier === 'P1')
+    (o) => (o.status === 'READY' || o.status === 'ELIGIBLE') && (o.priorityTier === 'P0' || o.priorityTier === 'P1')
   );
   const humanRequiredOpps = opportunities.filter((o) => o.status === 'HUMAN_REQUIRED');
-  const confirmedPayouts = opportunities.filter((o) => o.status === 'PAYOUT_CONFIRMED');
+  const confirmedPayouts = opportunities.filter((o) => o.status === 'CONFIRMED_RECEIVED');
   const scamsIntercepted = opportunities.filter((o) => o.status === 'SCAM_SUSPECTED');
 
   const capturedToday = ledgerSummary?.confirmedReceivedUsd ?? 0.0;
-  const pendingClearance = ledgerSummary?.pendingValueUsd ?? 0.0;
+  const pendingClearance = (ledgerSummary?.submittedValueUsd ?? 0.0) + (ledgerSummary?.pendingValueUsd ?? 0.0);
   const benchmark = settings?.dailyBenchmarkUsd ?? 100.0;
   const paypalCleared = ledgerSummary?.paypalClearedUsd ?? 0.0;
   const bankCleared = ledgerSummary?.bankClearedUsd ?? 0.0;
 
   const autoCapturedCount = opportunities.filter(
-    (o) => o.status === 'PAYOUT_CONFIRMED' && o.automationStatus === 'AUTOMATION_ALLOWED'
+    (o) => o.status === 'CONFIRMED_RECEIVED' && o.automationStatus === 'AUTOMATION_ALLOWED'
   ).length;
 
   const autoRate =

@@ -3,13 +3,13 @@
  * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
  */
 
-import { LedgerBucket, LedgerEntry, LedgerSummary, PayoutMethodType } from '@/types';
+import { LedgerBucket, LedgerEntry, LedgerSummary, PayoutMethodType, UnmatchedPayment } from '@/types';
 import { getDb } from '../db';
 import { randomUUID } from 'crypto';
 
 export class LedgerEngine {
   /**
-   * Records a double-entry ledger movement
+   * Records a double-entry ledger movement with explicit tripartite ID tracking
    */
   public static recordEntry(entry: {
     claimId?: string;
@@ -21,6 +21,8 @@ export class LedgerEngine {
     exchangeRateToUsd?: number;
     payoutMethod: PayoutMethodType;
     purposeCode?: string;
+    externalReference?: string;
+    payoutTransactionId?: string;
     transactionReference?: string;
     notes?: string;
     verifiedAt?: string;
@@ -39,8 +41,9 @@ export class LedgerEngine {
       INSERT INTO financial_ledger (
         id, timestamp, claim_id, opportunity_id, bucket, gross_amount, fees,
         net_amount, currency, exchange_rate_to_usd, net_usd_equivalent,
-        payout_method, purpose_code, transaction_reference, verified_at, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        payout_method, purpose_code, external_reference, payout_transaction_id,
+        transaction_reference, verified_at, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       timestamp,
@@ -55,6 +58,8 @@ export class LedgerEngine {
       netUsdEquivalent,
       entry.payoutMethod,
       purposeCode,
+      entry.externalReference || null,
+      entry.payoutTransactionId || null,
       entry.transactionReference || null,
       entry.verifiedAt || null,
       entry.notes || null
@@ -74,9 +79,75 @@ export class LedgerEngine {
       netUsdEquivalent,
       payoutMethod: entry.payoutMethod,
       purposeCode,
+      externalReference: entry.externalReference,
+      payoutTransactionId: entry.payoutTransactionId,
       transactionReference: entry.transactionReference,
       verifiedAt: entry.verifiedAt,
       notes: entry.notes,
+    };
+  }
+
+  /**
+   * Records an unverified / unattributed incoming deposit on a payout rail
+   */
+  public static recordUnmatchedPayment(payment: {
+    rail: PayoutMethodType;
+    payoutTransactionId: string;
+    grossAmount: number;
+    currency?: string;
+    usdEquivalent?: number;
+    payerIdentifier?: string;
+    unmatchedReason: string;
+    rawMetadata?: string;
+  }): UnmatchedPayment {
+    const db = getDb();
+    const id = `unmatched-${randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    const currency = payment.currency || 'USD';
+    const usdEquivalent = payment.usdEquivalent || payment.grossAmount;
+
+    db.prepare(`
+      INSERT INTO unmatched_payments (
+        id, rail, payout_transaction_id, gross_amount, currency, usd_equivalent,
+        payer_identifier, received_at, unmatched_reason, raw_metadata
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      payment.rail,
+      payment.payoutTransactionId,
+      payment.grossAmount,
+      currency,
+      usdEquivalent,
+      payment.payerIdentifier || null,
+      now,
+      payment.unmatchedReason,
+      payment.rawMetadata || null
+    );
+
+    // Also record in financial ledger as PAYMENT_UNMATCHED bucket
+    this.recordEntry({
+      bucket: 'PAYMENT_UNMATCHED',
+      grossAmount: payment.grossAmount,
+      fees: 0,
+      currency,
+      payoutMethod: payment.rail,
+      payoutTransactionId: payment.payoutTransactionId,
+      transactionReference: payment.payoutTransactionId,
+      notes: `[Unmatched Rail Deposit] ${payment.unmatchedReason}`,
+      verifiedAt: now,
+    });
+
+    return {
+      id,
+      rail: payment.rail,
+      payoutTransactionId: payment.payoutTransactionId,
+      grossAmount: payment.grossAmount,
+      currency,
+      usdEquivalent,
+      payerIdentifier: payment.payerIdentifier,
+      receivedAt: now,
+      unmatchedReason: payment.unmatchedReason,
+      rawMetadata: payment.rawMetadata,
     };
   }
 
@@ -93,9 +164,10 @@ export class LedgerEngine {
 
     let discovered = 0;
     let eligible = 0;
-    let attempted = 0;
+    let submitted = 0;
     let pending = 0;
     let confirmed = 0;
+    let unmatched = 0;
     let failed = 0;
     let rejected = 0;
     let fees = 0;
@@ -111,14 +183,17 @@ export class LedgerEngine {
         case 'ELIGIBLE_VALUE':
           eligible += r.total_usd || 0;
           break;
-        case 'ATTEMPTED_VALUE':
-          attempted += r.total_usd || 0;
+        case 'SUBMITTED_VALUE':
+          submitted += r.total_usd || 0;
           break;
         case 'PENDING_VALUE':
           pending += r.total_usd || 0;
           break;
         case 'RECEIVED_CONFIRMED':
           confirmed += r.total_usd || 0;
+          break;
+        case 'PAYMENT_UNMATCHED':
+          unmatched += r.total_usd || 0;
           break;
         case 'FAILED_VALUE':
           failed += r.total_usd || 0;
@@ -148,9 +223,10 @@ export class LedgerEngine {
     return {
       discoveredValueUsd: Number(discovered.toFixed(2)),
       eligibleValueUsd: Number(eligible.toFixed(2)),
-      attemptedValueUsd: Number(attempted.toFixed(2)),
+      submittedValueUsd: Number(submitted.toFixed(2)),
       pendingValueUsd: Number(pending.toFixed(2)),
       confirmedReceivedUsd: Number(confirmed.toFixed(2)),
+      unmatchedValueUsd: Number(unmatched.toFixed(2)),
       failedValueUsd: Number(failed.toFixed(2)),
       rejectedValueUsd: Number(rejected.toFixed(2)),
       totalFeesUsd: Number(fees.toFixed(2)),
@@ -187,9 +263,39 @@ export class LedgerEngine {
       netUsdEquivalent: r.net_usd_equivalent,
       payoutMethod: r.payout_method,
       purposeCode: r.purpose_code || 'P0802',
+      externalReference: r.external_reference,
+      payoutTransactionId: r.payout_transaction_id,
       transactionReference: r.transaction_reference,
       verifiedAt: r.verified_at,
       notes: r.notes,
     }));
+  }
+
+  /**
+   * Retrieves unmatched rail deposits
+   */
+  public static getUnmatchedPayments(): UnmatchedPayment[] {
+    const db = getDb();
+    try {
+      const rows = db.prepare(`
+        SELECT * FROM unmatched_payments
+        ORDER BY received_at DESC
+      `).all() as any[];
+
+      return rows.map((r) => ({
+        id: r.id,
+        rail: r.rail,
+        payoutTransactionId: r.payout_transaction_id,
+        grossAmount: r.gross_amount,
+        currency: r.currency,
+        usdEquivalent: r.usd_equivalent,
+        payerIdentifier: r.payer_identifier,
+        receivedAt: r.received_at,
+        unmatchedReason: r.unmatched_reason,
+        rawMetadata: r.raw_metadata,
+      }));
+    } catch (e) {
+      return [];
+    }
   }
 }

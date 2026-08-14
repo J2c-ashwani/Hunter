@@ -58,6 +58,9 @@ function initSchema(db: Database.Database) {
     // Dynamic column migrations for backward compatibility
     try {
       db.exec("ALTER TABLE opportunities ADD COLUMN payout_purpose_code TEXT NOT NULL DEFAULT 'P0802'");
+      db.exec("ALTER TABLE opportunities ADD COLUMN external_submission_endpoint TEXT");
+      db.exec("ALTER TABLE opportunities ADD COLUMN external_reference TEXT");
+      db.exec("ALTER TABLE opportunities ADD COLUMN payout_transaction_id TEXT");
     } catch (e) {
       // Column already exists
     }
@@ -76,6 +79,22 @@ function initSchema(db: Database.Database) {
       db.exec("ALTER TABLE system_settings ADD COLUMN auto_execution_enabled INTEGER NOT NULL DEFAULT 1");
     } catch (e) {
       // Column already exists
+    }
+
+    try {
+      db.exec("ALTER TABLE opportunity_claims ADD COLUMN external_submission_endpoint TEXT");
+      db.exec("ALTER TABLE opportunity_claims ADD COLUMN external_reference TEXT");
+      db.exec("ALTER TABLE opportunity_claims ADD COLUMN payout_transaction_id TEXT");
+      db.exec("ALTER TABLE opportunity_claims ADD COLUMN reconciliation_status TEXT NOT NULL DEFAULT 'UNRECONCILED'");
+    } catch (e) {
+      // Columns already exist
+    }
+
+    try {
+      db.exec("ALTER TABLE financial_ledger ADD COLUMN external_reference TEXT");
+      db.exec("ALTER TABLE financial_ledger ADD COLUMN payout_transaction_id TEXT");
+    } catch (e) {
+      // Columns already exist
     }
   }
 }

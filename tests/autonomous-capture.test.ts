@@ -12,9 +12,10 @@ describe('Autonomous-First Cash Capture Engine', () => {
         {
           ghsa_id: 'GHSA-2026-pasteur-auto-01',
           summary: 'Zero-cost security advisory remediation',
-          severity: 'HIGH',
+          severity: 'high',
           html_url: 'https://github.com/advisories/GHSA-2026-pasteur-auto-01',
           description: 'Predetermined developer bounty $65 for qualifying patch. Zero cash required.',
+          vulnerabilities: [{ package: { ecosystem: 'npm', name: 'sample-pkg' } }],
         },
       ]),
       headers: {},
@@ -37,7 +38,7 @@ describe('Autonomous-First Cash Capture Engine', () => {
       SELECT o.id, o.title, o.status, c.execution_mode, c.execution_status
       FROM opportunities o
       JOIN opportunity_claims c ON o.id = c.opportunity_id
-      WHERE c.execution_status = 'SUCCESS'
+      WHERE c.execution_status IN ('SUBMITTED', 'SUCCESS')
     `).all() as any[];
 
     expect(autoClaims.length).toBeGreaterThan(0);

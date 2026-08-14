@@ -150,7 +150,7 @@ class WorkerOrchestrator {
         if (res.success) {
           this.addLog(
             'ExecutionWorker',
-            `[Autonomous Capture] Successfully submitted claim for "${opp.title}". Receipt: ${res.receiptReference} (Status: PAYOUT_PENDING)`,
+            `[Autonomous Capture] Successfully submitted claim for "${opp.title}". External Ref: ${res.externalReference || 'N/A'} (Status: SUBMITTED)`,
             'SUCCESS'
           );
         } else {

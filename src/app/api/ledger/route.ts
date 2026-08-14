@@ -9,6 +9,7 @@ export async function GET(req: NextRequest) {
 
   const summary = LedgerEngine.getLedgerSummary();
   const entries = LedgerEngine.getAllEntries(limit);
+  const unmatched = LedgerEngine.getUnmatchedPayments();
 
-  return Response.json({ summary, entries });
+  return Response.json({ summary, entries, unmatched });
 }
