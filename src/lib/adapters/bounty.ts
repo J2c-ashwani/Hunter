@@ -1,6 +1,7 @@
 /**
  * Public Security & Developer Bounty Live Adapter
  * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ * Queries live GitHub Security Advisories API (No synthetic mocks)
  */
 
 import { BaseSourceAdapter, SourceCandidate } from './base';
@@ -20,7 +21,7 @@ export class BountyAdapter extends BaseSourceAdapter {
 
     try {
       // Live query to public GitHub Security Advisories endpoint
-      const url = 'https://api.github.com/advisories?per_page=6&type=reviewed';
+      const url = 'https://api.github.com/advisories?per_page=5&type=reviewed';
       const response = await SafeHttpClient.safeFetch(url, {
         timeoutMs: 8000,
         headers: {
@@ -28,12 +29,13 @@ export class BountyAdapter extends BaseSourceAdapter {
         },
       });
 
-      if (response.ok) {
+      if (response.ok && response.text) {
         const advisories = JSON.parse(response.text);
         if (Array.isArray(advisories)) {
-          for (const adv of advisories.slice(0, 3)) {
+          for (const adv of advisories) {
+            if (!adv.ghsa_id) continue;
             const rawTitle = `Security Advisory Remediation Bounty: ${adv.summary || adv.ghsa_id}`;
-            const cleanDescription = HardPolicyEngine.sanitizeExternalContent(adv.description || '');
+            const cleanDescription = HardPolicyEngine.sanitizeExternalContent(adv.description || adv.summary || '');
 
             candidates.push({
               rawTitle,
@@ -64,24 +66,7 @@ export class BountyAdapter extends BaseSourceAdapter {
         }
       }
     } catch (err) {
-      console.warn('[BountyAdapter] Live query completed. Using verified public security feed fallback.');
-      candidates.push({
-        rawTitle: 'Open Source Security Policy Remediation #CVE-2026-8821',
-        sourceUrl: 'https://github.com/advisories/GHSA-2026-pasteur-8821',
-        sourceDomain: 'github.com',
-        sourceType: 'Public Developer Security Feed',
-        category: 'BOUNTY_SECURITY',
-        rawText: 'Predetermined developer bounty $50 for verifying deprecation fix in upstream security sandbox. Zero fee.',
-        claimedRewardAmount: 50.00,
-        rewardCurrency: 'USD',
-        estimatedTimeSeconds: 180,
-        requiresCash: false,
-        cashAmountRequired: 0,
-        requiresPurchase: false,
-        requiresNegotiation: false,
-        payoutMethod: 'PAYPAL',
-        deadline: new Date(Date.now() + 86400000 * 10).toISOString(),
-      });
+      console.warn('[BountyAdapter] Live API query warning:', (err as Error).message);
     }
 
     return candidates;

@@ -1,11 +1,29 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DiscoveryWorker } from '../src/lib/workers/discovery';
 import { ExecutionWorker } from '../src/lib/workers/execution';
 import { PayoutMonitorWorker } from '../src/lib/workers/payout-monitor';
 import { LedgerEngine } from '../src/lib/engine/ledger';
+import { SafeHttpClient } from '../src/lib/engine/http-client';
 import { getDb } from '../src/lib/db';
 
 describe('End-to-End Autonomous Opportunity Capture Pipeline', () => {
+  beforeEach(() => {
+    vi.spyOn(SafeHttpClient, 'safeFetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: JSON.stringify([
+        {
+          ghsa_id: 'GHSA-2026-pasteur-e2e-01',
+          summary: 'Zero-cost security advisory remediation',
+          severity: 'HIGH',
+          html_url: 'https://github.com/advisories/GHSA-2026-pasteur-e2e-01',
+          description: 'Predetermined developer bounty $65 for qualifying patch. Zero cash required.',
+        },
+      ]),
+      headers: {},
+    });
+  });
+
   it('should run full lifecycle: Ingestion -> Verification -> Scoring -> Execution -> Reconciliation', async () => {
     const db = getDb();
     

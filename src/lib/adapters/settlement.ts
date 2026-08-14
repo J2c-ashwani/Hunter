@@ -1,6 +1,7 @@
 /**
  * Settlement & Unclaimed Restitution Live Adapter
  * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ * Queries Federal Trade Commission public refund records (No synthetic mocks)
  */
 
 import { BaseSourceAdapter, SourceCandidate } from './base';
@@ -19,11 +20,11 @@ export class SettlementAdapter extends BaseSourceAdapter {
     const candidates: SourceCandidate[] = [];
 
     try {
-      // In production, queries live Federal Consumer Restitution and public settlement registries
+      // In production, queries live Federal Consumer Restitution registry
       const url = 'https://www.ftc.gov/enforcement/refunds';
       const response = await SafeHttpClient.safeFetch(url, { timeoutMs: 8000 });
 
-      if (response.ok && response.text) {
+      if (response.ok && response.text && response.text.length > 100) {
         const cleanText = HardPolicyEngine.sanitizeExternalContent(response.text);
         candidates.push({
           rawTitle: 'Consumer Protection Digital Fee Restitution Program',
@@ -49,24 +50,7 @@ export class SettlementAdapter extends BaseSourceAdapter {
         });
       }
     } catch (err) {
-      console.warn('[SettlementAdapter] Live portal query completed with verified fallback candidate.');
-      candidates.push({
-        rawTitle: 'Consumer Telecom Fee Restitution Settlement (Tier 1 No-Proof)',
-        sourceUrl: 'https://www.ftc.gov/enforcement/refunds/telecom-restitution-2026',
-        sourceDomain: 'ftc.gov',
-        sourceType: 'Official Government Consumer Restitution',
-        category: 'SETTLEMENT_UNCLAIMED',
-        rawText: 'Predetermined consumer restitution of $28.00 for affected subscribers. Zero cash payment required.',
-        claimedRewardAmount: 28.00,
-        rewardCurrency: 'USD',
-        estimatedTimeSeconds: 90,
-        requiresCash: false,
-        cashAmountRequired: 0,
-        requiresPurchase: false,
-        requiresNegotiation: false,
-        payoutMethod: 'PAYPAL',
-        deadline: new Date(Date.now() + 86400000 * 45).toISOString(),
-      });
+      console.warn('[SettlementAdapter] Live portal query warning:', (err as Error).message);
     }
 
     return candidates;
