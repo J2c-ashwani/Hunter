@@ -4,7 +4,8 @@ import fs from 'fs';
 import { seedDatabase } from './seed';
 
 const DB_DIR = path.join(process.cwd(), 'data');
-const DB_PATH = path.join(DB_DIR, 'resilient_pasteur.db');
+const PROD_DB_PATH = path.join(DB_DIR, 'resilient_pasteur.db');
+const TEST_DB_PATH = path.join(DB_DIR, 'test_resilient_pasteur.db');
 
 if (!fs.existsSync(DB_DIR)) {
   fs.mkdirSync(DB_DIR, { recursive: true });
@@ -17,7 +18,11 @@ export function getDb(): Database.Database {
     return dbInstance;
   }
 
-  dbInstance = new Database(DB_PATH, {
+  // Use isolated test database during test runs so tests never pollute the main DB
+  const isTest = process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
+  const targetPath = isTest ? TEST_DB_PATH : PROD_DB_PATH;
+
+  dbInstance = new Database(targetPath, {
     // verbose: process.env.NODE_ENV === 'development' ? console.log : undefined,
   });
 
@@ -29,6 +34,13 @@ export function getDb(): Database.Database {
   seedDatabase(dbInstance);
 
   return dbInstance;
+}
+
+export function closeDb(): void {
+  if (dbInstance) {
+    dbInstance.close();
+    dbInstance = null;
+  }
 }
 
 function initSchema(db: Database.Database) {
@@ -59,9 +71,5 @@ function initSchema(db: Database.Database) {
     } catch (e) {
       // Column already exists
     }
-  } else {
-    console.error('schema.sql not found at:', schemaPath);
   }
 }
-
-export default getDb;
