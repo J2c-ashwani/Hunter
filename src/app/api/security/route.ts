@@ -5,11 +5,11 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const db = getDb();
-  const events = db.prepare(`
+  const events = await db.query(`
     SELECT * FROM security_events
     ORDER BY timestamp DESC
     LIMIT 100
-  `).all() as any[];
+  `) as any[];
 
   return Response.json({
     events: events.map((e) => ({

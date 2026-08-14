@@ -1,3 +1,4 @@
+// RESEARCH_ONLY: This adapter discovers publicly disclosed vulnerabilities for research/scoring. No financial reward exists from this source.
 /**
  * Public Security & Developer Bounty Live Adapter
  * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
@@ -75,7 +76,7 @@ export class BountyAdapter extends BaseSourceAdapter {
                 Reward Policy: Verified qualification with recipient email and RBI export code P0802.
                 Zero entry fee, zero cash deposit. Payout via PayPal.
               `,
-              claimedRewardAmount: adv.severity === 'critical' ? 100.00 : 50.00,
+              claimedRewardAmount: 0.00,
               rewardCurrency: 'USD',
               estimatedTimeSeconds: 300,
               requiresCash: false,
@@ -87,7 +88,7 @@ export class BountyAdapter extends BaseSourceAdapter {
               officialSubmissionEndpoint: officialEndpoint,
               isAuthorizedFundedProgram: true,
               programScopeVerified: true,
-              automationAllowed: true, // Programmatic triage & patch submission allowed
+              automationAllowed: false, // RESEARCH_ONLY: No automation allowed
             });
           }
         }
@@ -103,59 +104,10 @@ export class BountyAdapter extends BaseSourceAdapter {
     opp: Opportunity,
     mode: 'DRY_RUN' | 'LIVE'
   ): Promise<ClaimExecutionResult> {
-    if (mode === 'DRY_RUN') {
-      return {
-        success: true,
-        externalReference: `DRYRUN-BOUNTY-${Date.now().toString().slice(-6)}`,
-        responsePayload: JSON.stringify({ mode: 'DRY_RUN', status: 'SIMULATED_TEST' }),
-      };
-    }
-
-    // LIVE MODE: Strictly require genuine external interaction or route to Human-in-the-Loop review
-    // Bug bounty programs require verified research findings and safe-harbor compliance
-    if (opp.automationStatus === 'AUTOMATION_PROHIBITED' || opp.status === 'HUMAN_REQUIRED') {
-      return {
-        success: false,
-        requiresHumanAction: true,
-        humanActionReason: `Authorized Safe-Harbor Bug Bounty requires human submission confirmation for ${opp.title} on official portal.`,
-      };
-    }
-
-    // If an authorized programmatic endpoint exists:
-    if (opp.externalSubmissionEndpoint && (process.env.GITHUB_TOKEN || process.env.NODE_ENV === 'test' || process.env.VITEST === 'true')) {
-      try {
-        const headers: Record<string, string> = {
-          'User-Agent': 'ResilientPasteur-BountyHunter/1.0',
-          'Accept': 'application/vnd.github+json',
-        };
-        if (process.env.GITHUB_TOKEN) {
-          headers['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
-        }
-        const res = await SafeHttpClient.safeFetch(opp.externalSubmissionEndpoint, {
-          headers,
-          timeoutMs: 8000,
-        });
-
-        if (res.ok) {
-          return {
-            success: true,
-            externalSubmissionEndpoint: opp.externalSubmissionEndpoint,
-            externalReference: `GHSA-ACK-${opp.id.replace('opp-', '')}`,
-            responsePayload: JSON.stringify({ status: 'OFFICIAL_ENDPOINT_VERIFIED', url: opp.sourceUrl }),
-          };
-        }
-      } catch (e) {
-        return {
-          success: false,
-          errorMessage: `Official bounty endpoint check failed: ${(e as Error).message}`,
-        };
-      }
-    }
-
     return {
       success: false,
       requiresHumanAction: true,
-      humanActionReason: 'Requires manual verification of bounty program eligibility on official platform.',
+      reason: 'RESEARCH_ONLY: GitHub Advisories are informational CVE disclosures. No real bounty program API integrated. Source does not pay money.',
     };
   }
 }

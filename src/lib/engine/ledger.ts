@@ -11,7 +11,7 @@ export class LedgerEngine {
   /**
    * Records a double-entry ledger movement with explicit tripartite ID tracking
    */
-  public static recordEntry(entry: {
+  public static async recordEntry(entry: {
     claimId?: string;
     opportunityId?: string;
     bucket: LedgerBucket;
@@ -26,7 +26,7 @@ export class LedgerEngine {
     transactionReference?: string;
     notes?: string;
     verifiedAt?: string;
-  }): LedgerEntry {
+  }): Promise<LedgerEntry> {
     const db = getDb();
     const id = `ledg-${randomUUID().slice(0, 8)}`;
     const timestamp = new Date().toISOString();
@@ -37,14 +37,14 @@ export class LedgerEngine {
     const netUsdEquivalent = Number((netAmount * rate).toFixed(2));
     const purposeCode = entry.purposeCode || 'P0802';
 
-    db.prepare(`
+    await db.execute(`
       INSERT INTO financial_ledger (
         id, timestamp, claim_id, opportunity_id, bucket, gross_amount, fees,
         net_amount, currency, exchange_rate_to_usd, net_usd_equivalent,
         payout_method, purpose_code, external_reference, payout_transaction_id,
         transaction_reference, verified_at, notes
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    `, [
       id,
       timestamp,
       entry.claimId || null,
@@ -63,7 +63,7 @@ export class LedgerEngine {
       entry.transactionReference || null,
       entry.verifiedAt || null,
       entry.notes || null
-    );
+    ]);
 
     return {
       id,
@@ -90,7 +90,7 @@ export class LedgerEngine {
   /**
    * Records an unverified / unattributed incoming deposit on a payout rail
    */
-  public static recordUnmatchedPayment(payment: {
+  public static async recordUnmatchedPayment(payment: {
     rail: PayoutMethodType;
     payoutTransactionId: string;
     grossAmount: number;
@@ -99,19 +99,19 @@ export class LedgerEngine {
     payerIdentifier?: string;
     unmatchedReason: string;
     rawMetadata?: string;
-  }): UnmatchedPayment {
+  }): Promise<UnmatchedPayment> {
     const db = getDb();
     const id = `unmatched-${randomUUID().slice(0, 8)}`;
     const now = new Date().toISOString();
     const currency = payment.currency || 'USD';
     const usdEquivalent = payment.usdEquivalent || payment.grossAmount;
 
-    db.prepare(`
+    await db.execute(`
       INSERT INTO unmatched_payments (
         id, rail, payout_transaction_id, gross_amount, currency, usd_equivalent,
         payer_identifier, received_at, unmatched_reason, raw_metadata
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    `, [
       id,
       payment.rail,
       payment.payoutTransactionId,
@@ -122,10 +122,10 @@ export class LedgerEngine {
       now,
       payment.unmatchedReason,
       payment.rawMetadata || null
-    );
+    ]);
 
     // Also record in financial ledger as PAYMENT_UNMATCHED bucket
-    this.recordEntry({
+    await this.recordEntry({
       bucket: 'PAYMENT_UNMATCHED',
       grossAmount: payment.grossAmount,
       fees: 0,
@@ -154,13 +154,13 @@ export class LedgerEngine {
   /**
    * Returns comprehensive financial ledger totals
    */
-  public static getLedgerSummary(): LedgerSummary {
+  public static async getLedgerSummary(): Promise<LedgerSummary> {
     const db = getDb();
-    const rows = db.prepare(`
+    const rows = await db.query(`
       SELECT bucket, SUM(net_usd_equivalent) as total_usd, SUM(fees) as total_fees, COUNT(*) as count
       FROM financial_ledger
       GROUP BY bucket
-    `).all() as { bucket: LedgerBucket; total_usd: number; total_fees: number; count: number }[];
+    `) as { bucket: LedgerBucket; total_usd: number; total_fees: number; count: number }[];
 
     let discovered = 0;
     let eligible = 0;
@@ -174,51 +174,51 @@ export class LedgerEngine {
     let totalCount = 0;
 
     for (const r of rows) {
-      totalCount += r.count;
-      fees += r.total_fees || 0;
+      totalCount += Number(r.count);
+      fees += Number(r.total_fees || 0);
       switch (r.bucket) {
         case 'DISCOVERED_VALUE':
-          discovered += r.total_usd || 0;
+          discovered += Number(r.total_usd || 0);
           break;
         case 'ELIGIBLE_VALUE':
-          eligible += r.total_usd || 0;
+          eligible += Number(r.total_usd || 0);
           break;
         case 'SUBMITTED_VALUE':
-          submitted += r.total_usd || 0;
+          submitted += Number(r.total_usd || 0);
           break;
         case 'PENDING_VALUE':
-          pending += r.total_usd || 0;
+          pending += Number(r.total_usd || 0);
           break;
         case 'RECEIVED_CONFIRMED':
-          confirmed += r.total_usd || 0;
+          confirmed += Number(r.total_usd || 0);
           break;
         case 'PAYMENT_UNMATCHED':
-          unmatched += r.total_usd || 0;
+          unmatched += Number(r.total_usd || 0);
           break;
         case 'FAILED_VALUE':
-          failed += r.total_usd || 0;
+          failed += Number(r.total_usd || 0);
           break;
         case 'REJECTED_VALUE':
-          rejected += r.total_usd || 0;
+          rejected += Number(r.total_usd || 0);
           break;
       }
     }
 
     // Rail breakdowns for confirmed received
-    const paypalTotal = (db.prepare(`
+    const paypalTotal = Number((await db.queryOne(`
       SELECT SUM(net_usd_equivalent) as total FROM financial_ledger
       WHERE bucket = 'RECEIVED_CONFIRMED' AND payout_method = 'PAYPAL'
-    `).get() as any)?.total || 0;
+    `))?.total || 0);
 
-    const bankTotal = (db.prepare(`
+    const bankTotal = Number((await db.queryOne(`
       SELECT SUM(net_usd_equivalent) as total FROM financial_ledger
       WHERE bucket = 'RECEIVED_CONFIRMED' AND payout_method IN ('BANK_TRANSFER', 'ACH', 'WIRE')
-    `).get() as any)?.total || 0;
+    `))?.total || 0);
 
-    const platformTotal = (db.prepare(`
+    const platformTotal = Number((await db.queryOne(`
       SELECT SUM(net_usd_equivalent) as total FROM financial_ledger
       WHERE bucket = 'RECEIVED_CONFIRMED' AND payout_method NOT IN ('PAYPAL', 'BANK_TRANSFER', 'ACH', 'WIRE')
-    `).get() as any)?.total || 0;
+    `))?.total || 0);
 
     return {
       discoveredValueUsd: Number(discovered.toFixed(2)),
@@ -241,13 +241,13 @@ export class LedgerEngine {
   /**
    * Retrieves all ledger entries
    */
-  public static getAllEntries(limit: number = 100): LedgerEntry[] {
+  public static async getAllEntries(limit: number = 100): Promise<LedgerEntry[]> {
     const db = getDb();
-    const rows = db.prepare(`
+    const rows = await db.query(`
       SELECT * FROM financial_ledger
       ORDER BY timestamp DESC
-      LIMIT ?
-    `).all(limit) as any[];
+      LIMIT $1
+    `, [limit]) as any[];
 
     return rows.map((r) => ({
       id: r.id,
@@ -274,13 +274,13 @@ export class LedgerEngine {
   /**
    * Retrieves unmatched rail deposits
    */
-  public static getUnmatchedPayments(): UnmatchedPayment[] {
+  public static async getUnmatchedPayments(): Promise<UnmatchedPayment[]> {
     const db = getDb();
     try {
-      const rows = db.prepare(`
+      const rows = await db.query(`
         SELECT * FROM unmatched_payments
         ORDER BY received_at DESC
-      `).all() as any[];
+      `) as any[];
 
       return rows.map((r) => ({
         id: r.id,

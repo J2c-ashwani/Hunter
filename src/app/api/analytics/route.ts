@@ -9,27 +9,27 @@ export async function GET() {
   const funnelStats = EmpiricalMetricsEngine.calculateFunnel();
 
   // Fetch 30 days of metrics
-  const dailyMetrics = db.prepare(`
+  const dailyMetrics = await db.query(`
     SELECT * FROM daily_metrics
     ORDER BY date DESC
     LIMIT 30
-  `).all() as any[];
+  `);
 
   // Category yield breakdown
-  const categoryStats = db.prepare(`
+  const categoryStats = await db.query(`
     SELECT category, COUNT(*) as count, SUM(reward_amount) as total_value, AVG(money_per_minute) as avg_rate
     FROM opportunities
     WHERE status IN ('READY', 'COMPLETED', 'PAYOUT_PENDING', 'PAYOUT_CONFIRMED')
     GROUP BY category
-  `).all() as any[];
+  `);
 
   // Rejection reasons breakdown
-  const rejectionStats = db.prepare(`
+  const rejectionStats = await db.query(`
     SELECT status, COUNT(*) as count
     FROM opportunities
     WHERE status IN ('REJECTED', 'SCAM_SUSPECTED', 'INELIGIBLE', 'CASH_REQUIRED', 'EXPIRED')
     GROUP BY status
-  `).all() as any[];
+  `);
 
   // Calculate totals
   let totalCaptured30d = 0;

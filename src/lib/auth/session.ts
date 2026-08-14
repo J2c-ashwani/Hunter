@@ -13,6 +13,14 @@ import { getEnv } from '../config/env';
 export const SESSION_COOKIE_NAME = '__session_pasteur_owner';
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
+function constantTimeEquals(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
 export interface AuthContext {
   authenticated: boolean;
   actor: 'OWNER_SESSION' | 'OWNER_API_KEY' | 'INTERNAL_WORKER' | 'EMERGENCY_CONTROL' | 'ANONYMOUS';
@@ -45,6 +53,10 @@ export function verifySession(token: string): { valid: boolean; ownerId?: string
     const [payload, signature] = parts;
     const [ownerId, timestampStr] = payload.split(':');
     const timestamp = parseInt(timestampStr, 10);
+
+    if (timestamp > Date.now() + 60000) {
+      return { valid: false }; // Future timestamp (clock skew tolerance: 1 minute)
+    }
 
     if (isNaN(timestamp) || Date.now() - timestamp > SESSION_TTL_MS) {
       return { valid: false }; // Expired session
@@ -89,21 +101,21 @@ export function validateApiAuth(
   const authHeader = req.headers.get('authorization');
   if (authHeader?.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
-    if (token === env.OWNER_API_KEY || token === env.AUTH_SECRET) {
+    if (constantTimeEquals(token, env.OWNER_API_KEY) || constantTimeEquals(token, env.AUTH_SECRET)) {
       return { authenticated: true, actor: 'OWNER_API_KEY' };
     }
   }
 
   // 3. Check x-api-key Header (Server-to-Server)
   const apiKeyHeader = req.headers.get('x-api-key');
-  if (apiKeyHeader && apiKeyHeader === env.OWNER_API_KEY) {
+  if (apiKeyHeader && constantTimeEquals(apiKeyHeader, env.OWNER_API_KEY)) {
     return { authenticated: true, actor: 'OWNER_API_KEY' };
   }
 
   // 4. Check x-worker-secret Header (Internal Vercel <-> Render Worker Communication)
   if (options?.allowWorkerSecret) {
     const workerSecret = req.headers.get('x-worker-secret');
-    if (workerSecret && workerSecret === env.INTERNAL_WORKER_SECRET) {
+    if (workerSecret && constantTimeEquals(workerSecret, env.INTERNAL_WORKER_SECRET)) {
       return { authenticated: true, actor: 'INTERNAL_WORKER' };
     }
   }
@@ -111,7 +123,7 @@ export function validateApiAuth(
   // 5. Check x-emergency-key Header (Dedicated 1-Click Atomic Emergency Stop)
   if (options?.allowEmergencyKey) {
     const emergencyKey = req.headers.get('x-emergency-key');
-    if (emergencyKey && (emergencyKey === env.EMERGENCY_STOP_KEY || emergencyKey === env.OWNER_API_KEY)) {
+    if (emergencyKey && (constantTimeEquals(emergencyKey, env.EMERGENCY_STOP_KEY) || constantTimeEquals(emergencyKey, env.OWNER_API_KEY))) {
       return { authenticated: true, actor: 'EMERGENCY_CONTROL' };
     }
   }

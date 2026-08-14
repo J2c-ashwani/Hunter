@@ -1,86 +1,212 @@
-import Database from 'better-sqlite3';
-import path from 'path';
-import fs from 'fs';
-import { seedDatabase } from './seed';
+/**
+ * Unified Async Database Access Layer
+ * System: Autonomous Revenue Opportunity Research Engine
+ *
+ * PRODUCTION: PostgreSQL (Supabase) — fail closed, no SQLite fallback.
+ * TEST ONLY:  SQLite (better-sqlite3) — for speed and CI isolation.
+ *
+ * All callers use the same DbClient interface with async methods.
+ * SQL uses ? placeholders; the PG driver auto-converts to $1,$2,...
+ */
 
-const DB_DIR = process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
-  ? '/tmp'
-  : path.join(process.cwd(), 'data');
-const PROD_DB_PATH = path.join(DB_DIR, 'resilient_pasteur.db');
-const TEST_DB_PATH = path.join(DB_DIR, 'test_resilient_pasteur.db');
+import { Pool } from 'pg';
 
-if (!fs.existsSync(DB_DIR)) {
-  try {
-    fs.mkdirSync(DB_DIR, { recursive: true });
-  } catch (e) {
-    // Directory exists or /tmp
-  }
+// ── Public Interface ──────────────────────────────────────────────
+
+export interface DbClient {
+  /** Execute query, return all matching rows. Replaces db.prepare(sql).all(...params) */
+  query(sql: string, params?: any[]): Promise<any[]>;
+  /** Execute query, return first row or null. Replaces db.prepare(sql).get(...params) */
+  queryOne(sql: string, params?: any[]): Promise<any | null>;
+  /** Execute statement (INSERT/UPDATE/DELETE), return affected row count. Replaces db.prepare(sql).run(...params) */
+  execute(sql: string, params?: any[]): Promise<{ rowCount: number }>;
+  /** Execute raw multi-statement SQL. Replaces db.exec(sql) */
+  exec(sql: string): Promise<void>;
 }
 
-let dbInstance: Database.Database | null = null;
+// ── Singleton State ───────────────────────────────────────────────
 
-export function getDb(): Database.Database {
-  if (dbInstance) {
-    return dbInstance;
+let dbClient: DbClient | null = null;
+let pgPool: Pool | null = null;
+
+// ── Placeholder Conversion ────────────────────────────────────────
+
+/** Convert SQLite-style ? placeholders to PostgreSQL $1,$2,... */
+function toNumberedParams(sql: string): string {
+  if (/\$\d+/.test(sql)) return sql; // Already has $N — pass through
+  let i = 0;
+  return sql.replace(/\?/g, () => `$${++i}`);
+}
+
+// ── PostgreSQL Client (Production) ────────────────────────────────
+
+function createPgClient(): DbClient {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error(
+      '[FATAL] DATABASE_URL is not configured. PostgreSQL is required in production. ' +
+      'No SQLite fallback. System cannot start. Fail closed.'
+    );
   }
 
-  // Use isolated test database during test runs so tests never pollute the main DB
-  const isTest = process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
-  const targetPath = isTest ? TEST_DB_PATH : PROD_DB_PATH;
-
-  dbInstance = new Database(targetPath, {
-    // verbose: process.env.NODE_ENV === 'development' ? console.log : undefined,
+  pgPool = new Pool({
+    connectionString,
+    ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
+    max: parseInt(process.env.DB_POOL_MAX || '10', 10),
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 8000,
   });
 
-  // Enable WAL mode for high-concurrency read/writes
-  dbInstance.pragma('journal_mode = WAL');
-  dbInstance.pragma('foreign_keys = ON');
+  pgPool.on('error', (err) => {
+    console.error('[PostgreSQL Pool Error]', err.message);
+  });
 
-  initSchema(dbInstance);
-  seedDatabase(dbInstance);
+  let schemaReady = false;
+  let schemaPromise: Promise<void> | null = null;
 
-  return dbInstance;
-}
-
-export function closeDb(): void {
-  if (dbInstance) {
-    dbInstance.close();
-    dbInstance = null;
+  async function ensureSchema(): Promise<void> {
+    if (schemaReady) return;
+    if (schemaPromise) return schemaPromise;
+    schemaPromise = (async () => {
+      const { initPgSchema, seedPgDatabase } = await import('./pg');
+      await initPgSchema();
+      await seedPgDatabase();
+      schemaReady = true;
+      console.log('[Database] PostgreSQL schema initialized and seeded (research-only mode).');
+    })();
+    return schemaPromise;
   }
+
+  return {
+    async query(sql: string, params: any[] = []): Promise<any[]> {
+      await ensureSchema();
+      const result = await pgPool!.query(toNumberedParams(sql), params);
+      return result.rows;
+    },
+    async queryOne(sql: string, params: any[] = []): Promise<any | null> {
+      await ensureSchema();
+      const result = await pgPool!.query(toNumberedParams(sql), params);
+      return result.rows[0] || null;
+    },
+    async execute(sql: string, params: any[] = []): Promise<{ rowCount: number }> {
+      await ensureSchema();
+      const result = await pgPool!.query(toNumberedParams(sql), params);
+      return { rowCount: result.rowCount || 0 };
+    },
+    async exec(sql: string): Promise<void> {
+      await ensureSchema();
+      await pgPool!.query(sql);
+    },
+  };
 }
 
-function initSchema(db: Database.Database) {
+// ── SQLite Client (Test Environment Only) ─────────────────────────
+
+function createSqliteTestClient(): DbClient {
+  /* eslint-disable @typescript-eslint/no-var-requires */
+  const Database = require('better-sqlite3');
+  const path = require('path');
+  const fs = require('fs');
+
+  const dbDir = path.join(process.cwd(), 'data');
+  if (!fs.existsSync(dbDir)) {
+    try { fs.mkdirSync(dbDir, { recursive: true }); } catch { /* exists */ }
+  }
+
+  const dbPath = path.join(dbDir, 'test_resilient_pasteur.db');
+  const sqlite = new Database(dbPath);
+  sqlite.pragma('journal_mode = WAL');
+  sqlite.pragma('foreign_keys = ON');
+
+  // Load SQLite schema for tests
   const schemaPath = path.join(process.cwd(), 'src', 'lib', 'db', 'schema.sql');
   if (fs.existsSync(schemaPath)) {
-    const schemaSql = fs.readFileSync(schemaPath, 'utf8');
-    db.exec(schemaSql);
-
-    // Dynamic isolated column migrations (Individual try/catch per statement)
-    const migrations = [
-      "ALTER TABLE opportunities ADD COLUMN payout_purpose_code TEXT NOT NULL DEFAULT 'P0802'",
-      "ALTER TABLE opportunities ADD COLUMN external_submission_endpoint TEXT",
-      "ALTER TABLE opportunities ADD COLUMN external_reference TEXT",
-      "ALTER TABLE opportunities ADD COLUMN payout_transaction_id TEXT",
-      "ALTER TABLE daily_metrics ADD COLUMN autonomous_completed_count INTEGER NOT NULL DEFAULT 0",
-      "ALTER TABLE daily_metrics ADD COLUMN autonomous_completion_rate REAL NOT NULL DEFAULT 0.0",
-      "ALTER TABLE daily_metrics ADD COLUMN paypal_cleared_usd REAL NOT NULL DEFAULT 0.0",
-      "ALTER TABLE daily_metrics ADD COLUMN bank_cleared_usd REAL NOT NULL DEFAULT 0.0",
-      "ALTER TABLE daily_metrics ADD COLUMN platform_cleared_usd REAL NOT NULL DEFAULT 0.0",
-      "ALTER TABLE system_settings ADD COLUMN auto_execution_enabled INTEGER NOT NULL DEFAULT 1",
-      "ALTER TABLE opportunity_claims ADD COLUMN external_submission_endpoint TEXT",
-      "ALTER TABLE opportunity_claims ADD COLUMN external_reference TEXT",
-      "ALTER TABLE opportunity_claims ADD COLUMN payout_transaction_id TEXT",
-      "ALTER TABLE opportunity_claims ADD COLUMN reconciliation_status TEXT NOT NULL DEFAULT 'UNRECONCILED'",
-      "ALTER TABLE financial_ledger ADD COLUMN external_reference TEXT",
-      "ALTER TABLE financial_ledger ADD COLUMN payout_transaction_id TEXT",
-    ];
-
-    for (const sql of migrations) {
-      try {
-        db.exec(sql);
-      } catch (e) {
-        // Ignore duplicate column name error
-      }
-    }
+    sqlite.exec(fs.readFileSync(schemaPath, 'utf8'));
   }
+
+  // Dynamic column migrations (idempotent)
+  const migrations = [
+    "ALTER TABLE opportunities ADD COLUMN payout_purpose_code TEXT NOT NULL DEFAULT 'P0802'",
+    "ALTER TABLE opportunities ADD COLUMN external_submission_endpoint TEXT",
+    "ALTER TABLE opportunities ADD COLUMN external_reference TEXT",
+    "ALTER TABLE opportunities ADD COLUMN payout_transaction_id TEXT",
+    "ALTER TABLE daily_metrics ADD COLUMN autonomous_completed_count INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE daily_metrics ADD COLUMN autonomous_completion_rate REAL NOT NULL DEFAULT 0.0",
+    "ALTER TABLE daily_metrics ADD COLUMN paypal_cleared_usd REAL NOT NULL DEFAULT 0.0",
+    "ALTER TABLE daily_metrics ADD COLUMN bank_cleared_usd REAL NOT NULL DEFAULT 0.0",
+    "ALTER TABLE daily_metrics ADD COLUMN platform_cleared_usd REAL NOT NULL DEFAULT 0.0",
+    "ALTER TABLE system_settings ADD COLUMN auto_execution_enabled INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE opportunity_claims ADD COLUMN external_submission_endpoint TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN external_reference TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN payout_transaction_id TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN reconciliation_status TEXT NOT NULL DEFAULT 'UNRECONCILED'",
+    "ALTER TABLE financial_ledger ADD COLUMN external_reference TEXT",
+    "ALTER TABLE financial_ledger ADD COLUMN payout_transaction_id TEXT",
+  ];
+  for (const m of migrations) {
+    try { sqlite.exec(m); } catch { /* duplicate column */ }
+  }
+
+  // Seed test data
+  try {
+    const { seedDatabaseSync } = require('./seed');
+    seedDatabaseSync(sqlite);
+  } catch { /* seed may not export sync version */ }
+
+  return {
+    async query(sql: string, params: any[] = []): Promise<any[]> {
+      return sqlite.prepare(sql).all(...params);
+    },
+    async queryOne(sql: string, params: any[] = []): Promise<any | null> {
+      return sqlite.prepare(sql).get(...params) || null;
+    },
+    async execute(sql: string, params: any[] = []): Promise<{ rowCount: number }> {
+      const result = sqlite.prepare(sql).run(...params);
+      return { rowCount: result.changes };
+    },
+    async exec(sql: string): Promise<void> {
+      sqlite.exec(sql);
+    },
+  };
+}
+
+// ── Public Exports ────────────────────────────────────────────────
+
+/**
+ * Returns the singleton database client.
+ * Production: PostgreSQL (Supabase). Fail closed if DATABASE_URL missing.
+ * Test: SQLite for speed/isolation (only when VITEST=true and no DATABASE_URL).
+ */
+export function getDb(): DbClient {
+  if (dbClient) return dbClient;
+
+  const isTest = process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
+
+  if (isTest && !process.env.DATABASE_URL) {
+    dbClient = createSqliteTestClient();
+  } else {
+    dbClient = createPgClient();
+  }
+
+  return dbClient;
+}
+
+/**
+ * Returns the raw pg.Pool for health checks and diagnostics.
+ * Throws if PostgreSQL is not the active provider.
+ */
+export function getRawPool(): Pool {
+  if (!pgPool) {
+    throw new Error('PostgreSQL pool not initialized. Call getDb() first or system is in test/SQLite mode.');
+  }
+  return pgPool;
+}
+
+/** Gracefully close the database connection. */
+export async function closeDb(): Promise<void> {
+  if (pgPool) {
+    await pgPool.end();
+    pgPool = null;
+  }
+  dbClient = null;
 }

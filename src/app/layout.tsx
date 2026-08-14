@@ -3,7 +3,7 @@ import './globals.css';
 import { Navigation } from '@/components/Navigation';
 
 export const metadata: Metadata = {
-  title: 'Resilient Pasteur | Autonomous Zero-Cash Opportunity Hunter & Cash Capture Agent',
+  title: 'Resilient Pasteur | Autonomous Revenue Opportunity Research Engine',
   description:
     'Continuously search 24/7 for legitimate, zero-cash, pre-determined reward internet opportunities with strict anti-fraud defense, money-per-minute scoring, and verified payout reconciliation.',
 };

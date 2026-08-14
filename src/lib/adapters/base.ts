@@ -31,6 +31,7 @@ export interface SourceCandidate {
 
 export interface ClaimExecutionResult {
   success: boolean;
+  reason?: string; // Human-readable reason for result (used by RESEARCH_ONLY fail-closed adapters)
   externalSubmissionEndpoint?: string;
   externalReference?: string; // Official external reference returned by third-party platform
   responsePayload?: string;

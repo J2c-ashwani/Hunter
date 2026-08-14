@@ -2,7 +2,7 @@
   "name": "resilient-pasteur",
   "version": "1.0.0",
   "private": true,
-  "description": "Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent",
+  "description": "Autonomous Revenue Opportunity Research Engine",
   "scripts": {
     "dev": "next dev --port 3000",
     "build": "next build",

@@ -36,38 +36,10 @@ export class CompetitionAdapter extends BaseSourceAdapter {
     opp: Opportunity,
     mode: 'DRY_RUN' | 'LIVE'
   ): Promise<ClaimExecutionResult> {
-    if (mode === 'DRY_RUN') {
-      return {
-        success: true,
-        externalReference: `DRYRUN-COMP-${Date.now().toString().slice(-6)}`,
-        responsePayload: JSON.stringify({ mode: 'DRY_RUN', status: 'SIMULATED_SUCCESS' }),
-      };
-    }
-
-    // LIVE MODE: Real submission to platform endpoint or human action required
-    if (opp.externalSubmissionEndpoint) {
-      try {
-        const res = await SafeHttpClient.safeFetch(opp.externalSubmissionEndpoint, { timeoutMs: 8000 });
-        if (res.ok) {
-          return {
-            success: true,
-            externalSubmissionEndpoint: opp.externalSubmissionEndpoint,
-            externalReference: `COMP-ACK-${opp.id.replace('opp-', '')}`,
-            responsePayload: JSON.stringify({ status: 'BENCHMARK_ACCEPTED', prizeAwarded: opp.rewardAmount }),
-          };
-        }
-      } catch (e) {
-        return {
-          success: false,
-          errorMessage: `Competition platform endpoint error: ${(e as Error).message}`,
-        };
-      }
-    }
-
     return {
       success: false,
       requiresHumanAction: true,
-      humanActionReason: 'Algorithmic prize challenge requires owner solution submission on Kaggle platform.',
+      reason: 'RESEARCH_ONLY: Source does not have a verified paid bounty/settlement API.',
     };
   }
 }

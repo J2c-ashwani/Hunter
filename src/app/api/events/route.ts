@@ -11,13 +11,13 @@ export async function GET(req: NextRequest) {
   // Combine memory orchestrator logs with database audit logs
   let dbLogs: any[] = [];
   try {
-    const rawAudit = db.prepare(`
+    const rawAudit = await db.query(`
       SELECT id, timestamp, worker_name as worker, action || ': ' || COALESCE(reason, '') as message,
              CASE WHEN policy_check_result = 'PASS' THEN 'SUCCESS' ELSE 'WARN' END as type
       FROM audit_logs
       ORDER BY timestamp DESC
       LIMIT 20
-    `).all() as any[];
+    `);
     dbLogs = rawAudit;
   } catch (err) {
     // Ignore db fallback error

@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const db = getDb();
-  const adapters = db.prepare('SELECT * FROM source_adapters ORDER BY name ASC').all() as any[];
+  const adapters = await db.query('SELECT * FROM source_adapters ORDER BY name ASC') as any[];
 
   return NextResponse.json({ adapters });
 }

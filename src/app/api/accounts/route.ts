@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   }
 
   const db = getDb();
-  const owner = db.prepare('SELECT * FROM owner_profile LIMIT 1').get() as any;
+  const owner = await db.queryOne('SELECT * FROM owner_profile LIMIT 1');
 
   if (!owner) {
     return NextResponse.json({ error: 'Owner profile not initialized' }, { status: 404 });
@@ -49,12 +49,12 @@ export async function PUT(req: NextRequest) {
   const db = getDb();
   const now = new Date().toISOString();
 
-  db.prepare(`
+  await db.execute(`
     UPDATE owner_profile
     SET full_name = ?, email = ?, country = ?, region = ?, jurisdictions = ?,
         languages = ?, paypal_email = ?, purpose_code = ?, updated_at = ?
     WHERE id = 'owner-pasteur-001'
-  `).run(
+  `, [
     body.fullName,
     body.email,
     body.country,
@@ -64,7 +64,7 @@ export async function PUT(req: NextRequest) {
     body.paypalEmail,
     body.purposeCode || 'P0802',
     now
-  );
+  ]);
 
   return NextResponse.json({ success: true, message: 'Owner profile updated successfully.' });
 }

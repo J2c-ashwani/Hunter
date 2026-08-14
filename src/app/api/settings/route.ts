@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const db = getDb();
-  const settings = db.prepare('SELECT * FROM system_settings WHERE id = ?').get('settings-global') as any;
+  const settings = await db.queryOne('SELECT * FROM system_settings WHERE id = ?', ['settings-global']);
 
   if (!settings) {
     return NextResponse.json({ error: 'Settings not found' }, { status: 404 });
@@ -39,7 +39,14 @@ export async function PUT(req: NextRequest) {
   const db = getDb();
   const now = new Date().toISOString();
 
-  db.prepare(`
+  if (body.scanIntervalSeconds !== undefined && (typeof body.scanIntervalSeconds !== 'number' || body.scanIntervalSeconds <= 0)) {
+    return NextResponse.json({ error: 'scanIntervalSeconds must be a positive number' }, { status: 400 });
+  }
+  if (body.maxExecutionTimeMinutes !== undefined && (typeof body.maxExecutionTimeMinutes !== 'number' || body.maxExecutionTimeMinutes <= 0)) {
+    return NextResponse.json({ error: 'maxExecutionTimeMinutes must be a positive number' }, { status: 400 });
+  }
+
+  await db.execute(`
     UPDATE system_settings
     SET dry_run_mode = ?,
         live_execution_enabled = ?,
@@ -51,7 +58,7 @@ export async function PUT(req: NextRequest) {
         tier3_ai_model_enabled = ?,
         updated_at = ?
     WHERE id = 'settings-global'
-  `).run(
+  `, [
     body.dryRunMode ? 1 : 0,
     body.liveExecutionEnabled ? 1 : 0,
     body.dailyBenchmarkUsd ?? 100.0,
@@ -61,7 +68,7 @@ export async function PUT(req: NextRequest) {
     body.maxExecutionTimeMinutes ?? 10,
     body.tier3AiModelEnabled ? 1 : 0,
     now
-  );
+  ]);
 
   return NextResponse.json({ success: true, message: 'Settings updated successfully.' });
 }

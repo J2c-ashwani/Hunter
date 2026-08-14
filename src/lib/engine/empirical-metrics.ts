@@ -26,24 +26,24 @@ export class EmpiricalMetricsEngine {
   /**
    * Calculates actual observed metrics strictly from database records
    */
-  public static calculateFunnel(): EmpiricalFunnelStats {
+  public static async calculateFunnel(): Promise<EmpiricalFunnelStats> {
     const db = getDb();
 
     // 1. Ingestion totals
-    const totalDiscovered = (db.prepare('SELECT COUNT(*) as count FROM opportunities').get() as any)?.count || 0;
-    const scamsIntercepted = (db.prepare("SELECT COUNT(*) as count FROM opportunities WHERE status = 'SCAM_SUSPECTED'").get() as any)?.count || 0;
+    const totalDiscovered = (await db.queryOne('SELECT COUNT(*) as count FROM opportunities'))?.count || 0;
+    const scamsIntercepted = (await db.queryOne("SELECT COUNT(*) as count FROM opportunities WHERE status = 'SCAM_SUSPECTED'"))?.count || 0;
     const legitimateFiltered = Math.max(0, totalDiscovered - scamsIntercepted);
 
     // 2. Claims distribution
-    const autonomousCompleted = (db.prepare(`
+    const autonomousCompleted = (await db.queryOne(`
       SELECT COUNT(*) as count FROM opportunity_claims
       WHERE execution_status = 'SUCCESS' AND execution_mode IN ('LIVE', 'DRY_RUN')
-    `).get() as any)?.count || 0;
+    `))?.count || 0;
 
-    const humanRequiredExceptions = (db.prepare(`
+    const humanRequiredExceptions = (await db.queryOne(`
       SELECT COUNT(*) as count FROM opportunities
       WHERE status = 'HUMAN_REQUIRED'
-    `).get() as any)?.count || 0;
+    `))?.count || 0;
 
     const totalExecutable = autonomousCompleted + humanRequiredExceptions;
     const empiricalAutonomousRate = totalExecutable > 0
@@ -51,33 +51,33 @@ export class EmpiricalMetricsEngine {
       : 0.0;
 
     // 3. Financial ledger totals
-    const confirmedLedger = db.prepare(`
+    const confirmedLedger = await db.queryOne(`
       SELECT SUM(net_usd_equivalent) as total FROM financial_ledger
       WHERE bucket = 'RECEIVED_CONFIRMED'
-    `).get() as any;
+    `);
     const clearedCashUsd = Number((confirmedLedger?.total || 0).toFixed(2));
 
-    const pendingLedger = db.prepare(`
+    const pendingLedger = await db.queryOne(`
       SELECT SUM(net_usd_equivalent) as total FROM financial_ledger
       WHERE bucket = 'PENDING_VALUE'
-    `).get() as any;
+    `);
     const pendingCashUsd = Number((pendingLedger?.total || 0).toFixed(2));
 
     // 4. Specific Native Rail Breakdowns
-    const paypalTotal = (db.prepare(`
+    const paypalTotal = (await db.queryOne(`
       SELECT SUM(net_usd_equivalent) as total FROM financial_ledger
       WHERE bucket = 'RECEIVED_CONFIRMED' AND payout_method = 'PAYPAL'
-    `).get() as any)?.total || 0;
+    `))?.total || 0;
 
-    const bankTotal = (db.prepare(`
+    const bankTotal = (await db.queryOne(`
       SELECT SUM(net_usd_equivalent) as total FROM financial_ledger
       WHERE bucket = 'RECEIVED_CONFIRMED' AND payout_method IN ('BANK_TRANSFER', 'ACH', 'WIRE')
-    `).get() as any)?.total || 0;
+    `))?.total || 0;
 
-    const platformTotal = (db.prepare(`
+    const platformTotal = (await db.queryOne(`
       SELECT SUM(net_usd_equivalent) as total FROM financial_ledger
       WHERE bucket = 'RECEIVED_CONFIRMED' AND payout_method NOT IN ('PAYPAL', 'BANK_TRANSFER', 'ACH', 'WIRE')
-    `).get() as any)?.total || 0;
+    `))?.total || 0;
 
     return {
       totalDiscovered,

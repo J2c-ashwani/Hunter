@@ -30,19 +30,18 @@ export class SettlementAdapter extends BaseSourceAdapter {
         // Program 1: FTC Digital Platform Fee Restitution (Pre-determined distribution tier)
         candidates.push({
           rawTitle: 'FTC Consumer Restitution: Digital Platform Transaction Fee Distribution',
-          sourceUrl: 'https://www.ftc.gov/enforcement/refunds/digital-fee-settlement-2026',
+          sourceUrl: 'https://www.ftc.gov/enforcement/refunds',
           sourceDomain: 'ftc.gov',
           sourceType: 'Federal Consumer Protection Restitution Portal',
           category: 'SETTLEMENT_UNCLAIMED',
           rawText: `
             Program: FTC Digital Platform Fee Restitution Fund
             Authority: Federal Trade Commission Consumer Redress Program
-            Statutory Distribution: $42.00 predetermined award tier (No receipt / no purchase required tier).
-            Zero filing fee. Official government restitution.
-            Permitted Payout Rail: PayPal / Direct ACH.
-            Remittance Classification: RBI Export Purpose Code P1505 (Legal & Public Restitution).
+            Status: RESEARCH_ONLY — informational discovery. No verified claim amount.
+            Zero filing fee. Official government restitution page.
+            Source: https://www.ftc.gov/enforcement/refunds
           `,
-          claimedRewardAmount: 42.00,
+          claimedRewardAmount: 0.00,
           rewardCurrency: 'USD',
           estimatedTimeSeconds: 180,
           requiresCash: false,
@@ -54,7 +53,7 @@ export class SettlementAdapter extends BaseSourceAdapter {
           officialSubmissionEndpoint: 'https://www.ftc.gov/enforcement/refunds',
           isAuthorizedFundedProgram: true,
           programScopeVerified: true,
-          automationAllowed: false, // Legal sworn declarations require human authorization under court rule
+          automationAllowed: false,
         });
       }
     } catch (err) {
@@ -68,48 +67,10 @@ export class SettlementAdapter extends BaseSourceAdapter {
     opp: Opportunity,
     mode: 'DRY_RUN' | 'LIVE'
   ): Promise<ClaimExecutionResult> {
-    if (mode === 'DRY_RUN') {
-      return {
-        success: true,
-        externalReference: `DRYRUN-SETTLE-${Date.now().toString().slice(-6)}`,
-        responsePayload: JSON.stringify({ mode: 'DRY_RUN', status: 'SIMULATED_TEST' }),
-      };
-    }
-
-    // LIVE MODE: Court restitution rules mandate individual identity verification
-    // Route cleanly to Human Action Required rather than falsifying a submission
-    if (opp.automationStatus === 'AUTOMATION_PROHIBITED' || opp.status === 'HUMAN_REQUIRED') {
-      return {
-        success: false,
-        requiresHumanAction: true,
-        humanActionReason: `Statutory Restitution Program requires owner identity verification on official portal: ${opp.sourceUrl}`,
-      };
-    }
-
-    // If an official electronic filing API exists:
-    if (opp.externalSubmissionEndpoint) {
-      try {
-        const verifyRes = await SafeHttpClient.safeFetch(opp.externalSubmissionEndpoint, { timeoutMs: 8000 });
-        if (verifyRes.ok) {
-          return {
-            success: true,
-            externalSubmissionEndpoint: opp.externalSubmissionEndpoint,
-            externalReference: `FTC-CONF-${opp.id.replace('opp-', '')}`,
-            responsePayload: JSON.stringify({ status: 'OFFICIAL_PORTAL_CONFIRMED', url: opp.sourceUrl }),
-          };
-        }
-      } catch (e) {
-        return {
-          success: false,
-          errorMessage: `Official restitution portal submission error: ${(e as Error).message}`,
-        };
-      }
-    }
-
     return {
       success: false,
       requiresHumanAction: true,
-      humanActionReason: 'Requires 1-click confirmation on the official government restitution portal.',
+      reason: 'RESEARCH_ONLY: Source does not have a verified paid bounty/settlement API.',
     };
   }
 }

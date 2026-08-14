@@ -5,7 +5,7 @@ import { validateApiAuth } from '@/lib/auth/session';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const active = EmergencyStopManager.isEmergencyStopActive();
+  const active = await EmergencyStopManager.isEmergencyStopActive();
   return NextResponse.json({ emergencyStop: active });
 }
 
@@ -16,9 +16,14 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json().catch(() => ({}));
+  
+  if (body.active === undefined || body.active === null) {
+    return NextResponse.json({ error: 'active field is required (true or false)' }, { status: 400 });
+  }
+  
   const active = Boolean(body.active);
   const reason = body.reason || `Emergency stop state change triggered by ${auth.actor}`;
 
-  const result = EmergencyStopManager.setEmergencyStop(active, reason, 'OWNER');
+  const result = await EmergencyStopManager.setEmergencyStop(active, reason, 'OWNER');
   return NextResponse.json({ success: true, emergencyStop: result, actor: auth.actor });
 }

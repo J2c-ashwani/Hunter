@@ -8,11 +8,11 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const limit = parseInt(searchParams.get('limit') || '100', 10);
 
-  const logs = db.prepare(`
+  const logs = await db.query(`
     SELECT * FROM audit_logs
     ORDER BY timestamp DESC
     LIMIT ?
-  `).all(limit) as any[];
+  `, [limit]);
 
   return Response.json({
     logs: logs.map((l) => ({
@@ -24,7 +24,13 @@ export async function GET(req: NextRequest) {
       actor: l.actor,
       policyCheckResult: l.policy_check_result,
       reason: l.reason,
-      metadata: JSON.parse(l.metadata || '{}'),
+      metadata: (() => {
+        try {
+          return JSON.parse(l.metadata || '{}');
+        } catch {
+          return {};
+        }
+      })(),
     })),
   });
 }

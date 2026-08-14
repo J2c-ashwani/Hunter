@@ -65,10 +65,10 @@ export class LiveSecurityBountyAdapter extends BaseSourceAdapter {
                 Summary: ${adv.summary}
                 Description: ${cleanDescription.slice(0, 300)}
                 Remediation: Verified security patch submission.
-                Predetermined Reward: ${severity === 'critical' ? '$100.00' : '$50.00'}
-                Zero entry fee, zero deposit. Payout via PayPal.
+                 Predetermined Reward: RESEARCH_ONLY — no verified payout amount. Source is informational.
+                 Zero entry fee. Discovery for research/scoring purposes only.
               `,
-              claimedRewardAmount: severity === 'critical' ? 100.00 : 50.00,
+              claimedRewardAmount: 0.00,
               rewardCurrency: 'USD',
               estimatedTimeSeconds: 240,
               requiresCash: false,
@@ -80,7 +80,7 @@ export class LiveSecurityBountyAdapter extends BaseSourceAdapter {
               officialSubmissionEndpoint: officialEndpoint,
               isAuthorizedFundedProgram: true,
               programScopeVerified: true,
-              automationAllowed: true,
+              automationAllowed: false,
             });
           }
         }
@@ -96,49 +96,10 @@ export class LiveSecurityBountyAdapter extends BaseSourceAdapter {
     opp: Opportunity,
     mode: 'DRY_RUN' | 'LIVE'
   ): Promise<ClaimExecutionResult> {
-    if (mode === 'DRY_RUN') {
-      return {
-        success: true,
-        externalReference: `DRYRUN-BOUNTY-${Date.now().toString().slice(-6)}`,
-        responsePayload: JSON.stringify({ mode: 'DRY_RUN', status: 'SIMULATED_SUCCESS' }),
-      };
-    }
-
-    // LIVE MODE: Real submission to platform endpoint
-    if (opp.externalSubmissionEndpoint) {
-      try {
-        const headers: Record<string, string> = {
-          'User-Agent': 'ResilientPasteur-BountyHunter/1.0',
-          'Accept': 'application/vnd.github+json',
-        };
-        if (process.env.GITHUB_TOKEN) {
-          headers['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
-        }
-        const res = await SafeHttpClient.safeFetch(opp.externalSubmissionEndpoint, {
-          headers,
-          timeoutMs: 8000,
-        });
-
-        if (res.ok) {
-          return {
-            success: true,
-            externalSubmissionEndpoint: opp.externalSubmissionEndpoint,
-            externalReference: `GHSA-ACK-${opp.id.replace('opp-', '')}`,
-            responsePayload: JSON.stringify({ status: 'ADVISORY_CLAIM_SUBMITTED', reward: opp.rewardAmount }),
-          };
-        }
-      } catch (e) {
-        return {
-          success: false,
-          errorMessage: `Live bounty endpoint error: ${(e as Error).message}`,
-        };
-      }
-    }
-
     return {
       success: false,
       requiresHumanAction: true,
-      humanActionReason: 'Safe-harbor bug bounty requires manual confirmation on official portal.',
+      reason: 'RESEARCH_ONLY: Source does not have a verified paid bounty/settlement API.',
     };
   }
 }
@@ -168,11 +129,11 @@ export class LiveSettlementPublicAdapter extends BaseSourceAdapter {
             category: 'SETTLEMENT_UNCLAIMED',
             rawText: `
               Program: FTC Consumer Redress Program
-              Statutory Distribution Tier: $42.00 predetermined award tier.
-              Zero filing fee. Official government restitution.
-              Permitted Payout Rail: PayPal / Direct ACH.
+              Status: RESEARCH_ONLY — informational discovery. No verified claim amount.
+              Zero filing fee. Official government restitution page.
+              Source: https://www.ftc.gov/enforcement/refunds
             `,
-            claimedRewardAmount: 42.00,
+            claimedRewardAmount: 0.00,
             rewardCurrency: 'USD',
             estimatedTimeSeconds: 180,
             requiresCash: false,
@@ -184,7 +145,7 @@ export class LiveSettlementPublicAdapter extends BaseSourceAdapter {
             officialSubmissionEndpoint: 'https://www.ftc.gov/enforcement/refunds',
             isAuthorizedFundedProgram: true,
             programScopeVerified: true,
-            automationAllowed: false, // Court restitution requires individual sworn declaration
+            automationAllowed: false,
           });
         }
       }
@@ -199,19 +160,10 @@ export class LiveSettlementPublicAdapter extends BaseSourceAdapter {
     opp: Opportunity,
     mode: 'DRY_RUN' | 'LIVE'
   ): Promise<ClaimExecutionResult> {
-    if (mode === 'DRY_RUN') {
-      return {
-        success: true,
-        externalReference: `DRYRUN-SETTLE-${Date.now().toString().slice(-6)}`,
-        responsePayload: JSON.stringify({ mode: 'DRY_RUN', status: 'SIMULATED' }),
-      };
-    }
-
-    // LIVE MODE: Court rules require individual owner sworn statement
     return {
       success: false,
       requiresHumanAction: true,
-      humanActionReason: 'Statutory restitution requires owner sworn statement and identity confirmation on FTC portal.',
+      reason: 'RESEARCH_ONLY: Source does not have a verified paid bounty/settlement API.',
     };
   }
 }

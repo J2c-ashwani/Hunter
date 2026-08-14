@@ -99,7 +99,7 @@ class WorkerOrchestrator {
     execution: any;
     payout: any;
   }> {
-    if (EmergencyStopManager.isEmergencyStopActive()) {
+    if (await EmergencyStopManager.isEmergencyStopActive()) {
       this.addLog('EmergencyStop', 'HUNTING HALTED: Emergency Stop is active.', 'ERROR');
       return { discovery: null, execution: null, payout: null };
     }
@@ -124,12 +124,12 @@ class WorkerOrchestrator {
 
     // Autonomous-First Execution: Execute all permitted READY opportunities (P0, P1, P2)
     const db = getDb();
-    const settings = db.prepare('SELECT * FROM system_settings LIMIT 1').get() as any;
+    const settings = await db.queryOne('SELECT * FROM system_settings LIMIT 1') as any;
     const isAutoExecutionActive = settings ? Boolean(settings.auto_execution_enabled) : true;
 
     let executionResults: any[] = [];
     if (isAutoExecutionActive) {
-      const readyOpps = db.prepare(`
+      const readyOpps = await db.query(`
         SELECT id, title, reward_amount, priority_score, priority_tier, payout_method, payout_purpose_code
         FROM opportunities
         WHERE status = 'READY'
@@ -137,7 +137,7 @@ class WorkerOrchestrator {
           AND cash_required = 0
         ORDER BY priority_score DESC
         LIMIT 5
-      `).all() as any[];
+      `) as any[];
 
       for (const opp of readyOpps) {
         this.addLog(
@@ -172,16 +172,16 @@ class WorkerOrchestrator {
     // Audit log scan cycle in database
     const now = new Date().toISOString();
     try {
-      db.prepare(`
+      await db.execute(`
         INSERT INTO audit_logs (
           id, timestamp, worker_name, action, target_id, actor, policy_check_result, reason, metadata
         ) VALUES (?, ?, 'WorkerOrchestrator', 'SCAN_CYCLE_COMPLETED', 'system-adapters', 'AUTONOMOUS_AGENT', 'PASS', ?, ?)
-      `).run(
+      `, [
         `audit-${Math.random().toString(36).slice(2, 9)}`,
         now,
         `Polled all live adapters. Discovered ${discovery.discoveredCount} candidates, verified ${discovery.verifiedCount} zero-cash opportunities.`,
         JSON.stringify({ discovered: discovery.discoveredCount, verified: discovery.verifiedCount })
-      );
+      ]);
     } catch (e) {
       // Ignore
     }

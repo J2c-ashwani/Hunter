@@ -9,10 +9,15 @@ export async function GET() {
   let dbStatus = 'HEALTHY';
   let dbLatencyMs = 0;
   let supervisorState: any = { isHunting24x7: true, activeWorkerLoops: ['DiscoveryWorker', 'ExecutionWorker', 'PayoutMonitorWorker'] };
+  let serverVersion = null;
+  let databaseName = null;
 
   try {
     const db = getDb();
-    db.prepare('SELECT 1').get();
+    const verRes = await db.queryOne('SELECT version() as v');
+    if (verRes) serverVersion = verRes.v;
+    const dbNameRes = await db.queryOne('SELECT current_database() as d');
+    if (dbNameRes) databaseName = dbNameRes.d;
     dbLatencyMs = Date.now() - startTime;
   } catch (err: any) {
     dbStatus = 'UNHEALTHY: ' + (err.message || 'Database connection error');
@@ -37,9 +42,11 @@ export async function GET() {
     uptimeSeconds: Math.floor(process.uptime()),
     supervisor: supervisorState,
     database: {
-      status: dbStatus,
+      provider: 'postgresql',
+      connected: dbStatus === 'HEALTHY',
+      serverVersion,
+      databaseName,
       latencyMs: dbLatencyMs,
-      environment: process.env.DATABASE_URL ? 'PostgreSQL (Supabase)' : 'SQLite (/tmp / WAL)',
     },
     system: {
       nodeVersion: process.version,

@@ -42,8 +42,19 @@ export class ExecutionWorker {
     const db = getDb();
     const now = new Date().toISOString();
 
+    // GLOBAL SAFETY GUARD: No verified revenue source integrated.
+    // LIVE execution is disabled system-wide until a source passes the 10-gate certification.
+    const globalSettings = await db.queryOne('SELECT live_execution_enabled FROM system_settings WHERE id = ?', ['settings-global']);
+    if (!globalSettings?.live_execution_enabled) {
+      return {
+        success: false,
+        mode: 'DRY_RUN',
+        error: 'RESEARCH_ONLY: Live execution is disabled. No verified revenue source has passed the 10-gate certification test.',
+      };
+    }
+
     // 1. EMERGENCY STOP CHECK
-    if (EmergencyStopManager.isEmergencyStopActive()) {
+    if (await EmergencyStopManager.isEmergencyStopActive()) {
       return {
         success: false,
         mode: 'DRY_RUN',
@@ -52,11 +63,11 @@ export class ExecutionWorker {
     }
 
     // 2. Fetch Settings
-    const settings = db.prepare('SELECT * FROM system_settings WHERE id = ?').get('settings-global') as any;
+    const settings = await db.queryOne('SELECT * FROM system_settings WHERE id = ?', ['settings-global']) as any;
     const mode: 'DRY_RUN' | 'LIVE' = forcedMode || (settings?.live_execution_enabled ? 'LIVE' : 'DRY_RUN');
 
     // 3. Fetch Opportunity
-    const opp = db.prepare('SELECT * FROM opportunities WHERE id = ?').get(opportunityId) as any;
+    const opp = await db.queryOne('SELECT * FROM opportunities WHERE id = ?', [opportunityId]) as any;
     if (!opp) {
       return { success: false, mode, error: `Opportunity ${opportunityId} not found.` };
     }
@@ -76,14 +87,14 @@ export class ExecutionWorker {
       const instructions = opp.human_action_instructions || 'Please complete the sworn identity declaration and review the official source portal.';
       
       // Update database state to HUMAN_REQUIRED so it appears immediately in the Human Action Required Center
-      db.prepare(`
+      await db.execute(`
         UPDATE opportunities
         SET status = 'HUMAN_REQUIRED',
             human_action_required_reason = ?,
             human_action_instructions = ?,
             updated_at = ?
         WHERE id = ?
-      `).run(reason, instructions, now, opp.id);
+      `, [reason, instructions, now, opp.id]);
 
       return {
         success: false,
@@ -94,13 +105,13 @@ export class ExecutionWorker {
     }
 
     // 6. IDEMPOTENCY LOCK
-    const ownerRow = db.prepare('SELECT id FROM owner_profile LIMIT 1').get() as { id: string };
+    const ownerRow = await db.queryOne('SELECT id FROM owner_profile LIMIT 1', []) as { id: string };
     const ownerId = ownerRow?.id || 'owner-pasteur-001';
     const idempotencyKey = createHash('sha256')
       .update(`${ownerId}:${opp.source_domain}:${opp.id}:2026`)
       .digest('hex');
 
-    const existingClaim = db.prepare('SELECT id, execution_status FROM opportunity_claims WHERE idempotency_key = ?').get(idempotencyKey) as any;
+    const existingClaim = await db.queryOne('SELECT id, execution_status FROM opportunity_claims WHERE idempotency_key = ?', [idempotencyKey]) as any;
     if (existingClaim && (existingClaim.execution_status === 'SUCCESS' || existingClaim.execution_status === 'SUBMITTED')) {
       return {
         success: false,
@@ -111,7 +122,7 @@ export class ExecutionWorker {
 
     // 7. PRE-EXECUTION DECAY CHECK (TTL)
     if (opp.deadline && new Date(opp.deadline).getTime() < Date.now()) {
-      db.prepare("UPDATE opportunities SET status = 'EXPIRED', updated_at = ? WHERE id = ?").run(now, opp.id);
+      await db.execute("UPDATE opportunities SET status = 'EXPIRED', updated_at = ? WHERE id = ?", [now, opp.id]);
       return { success: false, mode, error: 'Opportunity has expired.' };
     }
 
@@ -121,12 +132,12 @@ export class ExecutionWorker {
 
     try {
       // Record in-flight claim
-      db.prepare(`
+      await db.execute(`
         INSERT OR REPLACE INTO opportunity_claims (
           id, opportunity_id, owner_id, idempotency_key, execution_mode,
           execution_status, executed_at, decay_check_passed
         ) VALUES (?, ?, ?, ?, ?, 'EXECUTING', ?, 1)
-      `).run(claimId, opp.id, ownerId, idempotencyKey, mode, now);
+      `, [claimId, opp.id, ownerId, idempotencyKey, mode, now]);
 
       const claimResult = await adapter.executePermittedClaim(
         {
@@ -146,21 +157,21 @@ export class ExecutionWorker {
       // Handle Human Action Required routing
       if (claimResult.requiresHumanAction) {
         const reason = claimResult.humanActionReason || 'Manual action required on portal';
-        db.prepare(`
+        await db.execute(`
           UPDATE opportunities
           SET status = 'HUMAN_REQUIRED',
               human_action_required_reason = ?,
               human_action_instructions = 'Please review the official portal and complete verification.',
               updated_at = ?
         WHERE id = ?
-        `).run(reason, now, opp.id);
+        `, [reason, now, opp.id]);
 
-        db.prepare(`
+        await db.execute(`
           UPDATE opportunity_claims
           SET execution_status = 'REJECTED',
               error_message = ?
           WHERE id = ?
-        `).run(reason, claimId);
+        `, [reason, claimId]);
 
         return {
           success: false,
@@ -174,11 +185,11 @@ export class ExecutionWorker {
       // Handle Execution Failure
       if (!claimResult.success || (mode === 'LIVE' && !claimResult.externalReference)) {
         const errorMsg = claimResult.errorMessage || 'External platform did not confirm claim submission.';
-        db.prepare(`
+        await db.execute(`
           UPDATE opportunity_claims
           SET execution_status = 'FAILED', error_message = ?
           WHERE id = ?
-        `).run(errorMsg, claimId);
+        `, [errorMsg, claimId]);
 
         return { success: false, claimId, mode, error: errorMsg };
       }
@@ -188,7 +199,7 @@ export class ExecutionWorker {
       const extEndpoint = claimResult.externalSubmissionEndpoint || opp.source_url;
 
       // Update Claim with Tripartite External Submission Proof
-      db.prepare(`
+      await db.execute(`
         UPDATE opportunity_claims
         SET execution_status = 'SUBMITTED',
             external_reference = ?,
@@ -196,10 +207,10 @@ export class ExecutionWorker {
             response_evidence = ?,
             reconciliation_status = 'PENDING_SETTLEMENT'
         WHERE id = ?
-      `).run(extRef, extEndpoint, claimResult.responsePayload || null, claimId);
+      `, [extRef, extEndpoint, claimResult.responsePayload || null, claimId]);
 
       // Update Opportunity Status to SUBMITTED
-      db.prepare(`
+      await db.execute(`
         UPDATE opportunities
         SET status = 'SUBMITTED',
             external_reference = ?,
@@ -207,10 +218,10 @@ export class ExecutionWorker {
             status_reason = 'Claim submitted externally. Awaiting settlement on payment rail.',
             updated_at = ?
         WHERE id = ?
-      `).run(extRef, extEndpoint, now, opp.id);
+      `, [extRef, extEndpoint, now, opp.id]);
 
       // Record in Financial Ledger as SUBMITTED_VALUE
-      LedgerEngine.recordEntry({
+      await LedgerEngine.recordEntry({
         claimId,
         opportunityId: opp.id,
         bucket: 'SUBMITTED_VALUE',
@@ -230,11 +241,11 @@ export class ExecutionWorker {
         mode,
       };
     } catch (err: any) {
-      db.prepare(`
+      await db.execute(`
         UPDATE opportunity_claims
         SET execution_status = 'FAILED', error_message = ?
         WHERE id = ?
-      `).run(err.message, claimId);
+      `, [err.message, claimId]);
 
       return { success: false, claimId, mode, error: `Execution exception: ${err.message}` };
     }

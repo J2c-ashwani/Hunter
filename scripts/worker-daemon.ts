@@ -27,7 +27,8 @@ import { DiscoveryWorker } from '../src/lib/workers/discovery';
 import { ExecutionWorker } from '../src/lib/workers/execution';
 import { PayoutMonitorWorker } from '../src/lib/workers/payout-monitor';
 import { EmergencyStopManager } from '../src/lib/engine/emergency';
-import { getDb } from '../src/lib/db';
+import { QueueResilienceManager } from '../src/lib/workers/queue-resilience';
+import { getDb, closeDb } from '../src/lib/db';
 
 console.log('================================================================');
 console.log('  RESILIENT PASTEUR: AUTONOMOUS-FIRST CASH CAPTURE DAEMON');
@@ -56,6 +57,12 @@ async function executeDaemonCycle() {
   }
 
   try {
+    console.log('[Daemon] 0. Running Queue Resilience Check...');
+    const recovery = await QueueResilienceManager.recoverStrandedClaims();
+    if (recovery.recoveredClaimsCount > 0) {
+      console.log(`[Daemon]    Recovered ${recovery.recoveredClaimsCount} stranded claims.`);
+    }
+
     // 1. DISCOVERY & POLICY VERIFICATION
     console.log('[Daemon] 1. Ingesting & Verifying live source candidates against 10 gates...');
     const discovery = await discoveryWorker.runDiscoveryCycle();
@@ -63,7 +70,7 @@ async function executeDaemonCycle() {
 
     // 2. AUTONOMOUS-FIRST EXECUTION (Zero-Touch)
     console.log('[Daemon] 2. Auto-executing permitted READY opportunities...');
-    const readyOpps = db.prepare(`
+    const readyOpps = await db.query(`
       SELECT id, title, reward_amount, payout_method, payout_purpose_code, priority_tier
       FROM opportunities
       WHERE status = 'READY'
@@ -71,7 +78,7 @@ async function executeDaemonCycle() {
         AND cash_required = 0
       ORDER BY priority_score DESC
       LIMIT 10
-    `).all() as any[];
+    `) as any[];
 
     let autoExecutedCount = 0;
     for (const opp of readyOpps) {
@@ -94,7 +101,7 @@ async function executeDaemonCycle() {
 
     // 4. PRINT LIVE SYSTEM METRICS
     const today = timestamp.slice(0, 10);
-    const metric = db.prepare('SELECT * FROM daily_metrics WHERE date = ?').get(today) as any;
+    const metric = await db.queryOne('SELECT * FROM daily_metrics WHERE date = ?', [today]) as any;
     if (metric) {
       console.log('----------------------------------------------------------------');
       console.log(`  TODAY METRICS (${today}):`);
@@ -119,13 +126,14 @@ executeDaemonCycle();
 const INTERVAL_MS = 60 * 1000;
 setInterval(executeDaemonCycle, INTERVAL_MS);
 
-// Graceful shutdown handling
-process.on('SIGINT', () => {
+process.on('SIGINT', async () => {
   console.log('\n[Daemon] Received SIGINT. Gracefully shutting down worker supervisor...');
+  await closeDb();
   process.exit(0);
 });
 
-process.on('SIGTERM', () => {
+process.on('SIGTERM', async () => {
   console.log('\n[Daemon] Received SIGTERM. Terminating workers...');
+  await closeDb();
   process.exit(0);
 });

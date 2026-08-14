@@ -12,7 +12,6 @@ import { CompetitionAdapter } from '../adapters/competition';
 import { VerificationEngine } from '../engine/verification';
 import { EligibilityEngine } from '../engine/eligibility';
 import { ScoringEngine } from '../engine/scoring';
-import { LiveSecurityBountyAdapter, LiveSettlementPublicAdapter } from '../adapters/live-sources';
 import { PurposeCodeEngine } from '../engine/purpose-code';
 import { OwnerProfile, Opportunity, PriorityTier, UrgencyLevel, PayoutMethodType } from '@/types';
 import { randomUUID } from 'crypto';
@@ -21,8 +20,6 @@ export class DiscoveryWorker {
   private adapters = [
     new SettlementAdapter(),
     new BountyAdapter(),
-    new LiveSecurityBountyAdapter(),
-    new LiveSettlementPublicAdapter(),
     new RebateAdapter(),
     new MicroTaskAdapter(),
     new CompetitionAdapter(),
@@ -38,7 +35,7 @@ export class DiscoveryWorker {
     const now = new Date().toISOString();
 
     // 1. Fetch Owner Profile
-    const ownerRow = db.prepare('SELECT * FROM owner_profile LIMIT 1').get() as any;
+    const ownerRow = await db.queryOne('SELECT * FROM owner_profile LIMIT 1') as any;
     if (!ownerRow) {
       console.warn('[DiscoveryWorker] No owner profile configured. Aborting discovery.');
       return { discoveredCount: 0, verifiedCount: 0, eligibleCount: 0, scamsRejectedCount: 0 };
@@ -80,7 +77,7 @@ export class DiscoveryWorker {
 
         for (const candidate of candidates) {
           // Check if already exists by source URL
-          const existing = db.prepare('SELECT id FROM opportunities WHERE source_url = ?').get(candidate.sourceUrl) as { id: string } | undefined;
+          const existing = await db.queryOne('SELECT id FROM opportunities WHERE source_url = ?', [candidate.sourceUrl]) as { id: string } | undefined;
           if (existing) {
             continue; // Deduplicated
           }
@@ -108,7 +105,7 @@ export class DiscoveryWorker {
           if (!verification.verified) {
             // Rejected / Scam suspected
             scamsRejectedCount += 1;
-            db.prepare(`
+            await db.execute(`
               INSERT INTO opportunities (
                 id, title, category, source_url, source_domain, source_type, description,
                 reward_amount, reward_currency, net_usd_equivalent, estimated_time_seconds,
@@ -117,21 +114,21 @@ export class DiscoveryWorker {
                 eligibility_score, payout_certainty, risk_score, expected_net_value,
                 money_per_minute, priority_score, priority_tier, status, status_reason,
                 first_seen_at, last_verified_at, expires_at, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'INELIGIBLE', 'AUTOMATION_PROHIBITED', ?, ?, 'NORMAL', 0, 0, 0, 100, 0, 0, 0, 'P5', 'SCAM_SUSPECTED', ?, ?, ?, ?, ?, ?)
-            `).run(
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'INELIGIBLE', 'RESEARCH_ONLY', ?, ?, 'NORMAL', 0, 0, 0, 100, 0, 0, 0, 'P5', 'SCAM_SUSPECTED', ?, ?, ?, ?, ?, ?)
+            `, [
               oppId, candidate.rawTitle, candidate.category, candidate.sourceUrl, candidate.sourceDomain,
               candidate.sourceType, candidate.rawText.slice(0, 300), candidate.claimedRewardAmount,
               candidate.rewardCurrency, 0, candidate.estimatedTimeSeconds,
               candidate.cashAmountRequired || 1, 0, 1, candidate.payoutMethod,
               candidate.deadline || null, verification.reason, now, now, candidate.deadline || null, now, now
-            );
+            ]);
 
             // Audit log
-            db.prepare(`
+            await db.execute(`
               INSERT INTO audit_logs (
                 id, timestamp, worker_name, action, target_id, actor, policy_check_result, reason, metadata
               ) VALUES (?, ?, 'DiscoveryWorker', 'VERIFICATION_REJECTED', ?, 'AUTONOMOUS_AGENT', 'BLOCKED', ?, ?)
-            `).run(`audit-${randomUUID().slice(0, 8)}`, now, oppId, verification.reason, JSON.stringify({}));
+            `, [`audit-${randomUUID().slice(0, 8)}`, now, oppId, verification.reason, JSON.stringify({})]);
             continue;
           }
 
@@ -163,17 +160,9 @@ export class DiscoveryWorker {
           });
 
           // Determine Opportunity State
-          let status = 'READY';
+          let status = 'RESEARCH_DISCOVERED';
           let humanActionReason: string | null = null;
           let humanActionInstructions: string | null = null;
-
-          if (verification.extractedTerms.requiresHumanIntervention) {
-            status = 'HUMAN_REQUIRED';
-            humanActionReason = `${verification.extractedTerms.humanActionType || 'Identity Verification'} Required`;
-            humanActionInstructions = 'Please complete the required verification step directly in the dashboard to proceed.';
-          } else if (eligibility.status === 'INELIGIBLE') {
-            status = 'INELIGIBLE';
-          }
 
           // Resolve Dynamic Purpose Code
           const purposeClassification = PurposeCodeEngine.resolvePurposeCode(
@@ -183,7 +172,7 @@ export class DiscoveryWorker {
           );
 
           // Insert Opportunity
-          db.prepare(`
+          await db.execute(`
             INSERT INTO opportunities (
               id, title, category, source_url, source_domain, source_type, description,
               reward_amount, reward_currency, net_usd_equivalent, estimated_time_seconds,
@@ -195,29 +184,27 @@ export class DiscoveryWorker {
               human_action_required_reason, human_action_instructions,
               first_seen_at, last_verified_at, expires_at, created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(
+          `, [
             oppId, candidate.rawTitle, candidate.category, candidate.sourceUrl, candidate.sourceDomain,
             candidate.sourceType, candidate.rawText.trim().slice(0, 400), candidate.claimedRewardAmount,
             candidate.rewardCurrency, score.calculationBreakdown.grossRewardUsd, candidate.estimatedTimeSeconds,
             0, 0, 0, eligibility.status,
-            candidate.automationAllowed !== undefined
-              ? (candidate.automationAllowed ? 'AUTOMATION_ALLOWED' : 'AUTOMATION_PROHIBITED')
-              : (verification.extractedTerms.automationAllowed ? 'AUTOMATION_ALLOWED' : 'AUTOMATION_PROHIBITED'),
+            'RESEARCH_ONLY',
             candidate.payoutMethod, purposeClassification.purposeCode, candidate.officialSubmissionEndpoint || null,
             candidate.deadline || null, urgency,
             score.legitimacyScore, score.eligibilityScore, score.payoutCertainty, score.riskScore,
             score.expectedNetValue, score.moneyPerMinute, score.priorityScore, score.priorityTier,
             status, verification.reason, humanActionReason, humanActionInstructions,
             now, now, candidate.deadline || null, now, now
-          );
+          ]);
 
           // Save Evidence
-          db.prepare(`
+          await db.execute(`
             INSERT INTO opportunity_evidence (
               id, opportunity_id, source_url, terms_snapshot_text, reward_proof_text,
               eligibility_citations, automation_permission_citations, sha256_hash, captured_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(
+          `, [
             `evid-${randomUUID().slice(0, 8)}`,
             oppId,
             candidate.sourceUrl,
@@ -227,20 +214,20 @@ export class DiscoveryWorker {
             JSON.stringify(verification.evidence.automationPermissionCitations),
             verification.evidence.sha256Hash,
             now
-          );
+          ]);
 
           // Audit Log
-          db.prepare(`
+          await db.execute(`
             INSERT INTO audit_logs (
               id, timestamp, worker_name, action, target_id, actor, policy_check_result, reason, metadata
             ) VALUES (?, ?, 'DiscoveryWorker', 'OPPORTUNITY_INGESTED', ?, 'AUTONOMOUS_AGENT', 'PASS', ?, ?)
-          `).run(
+          `, [
             `audit-${randomUUID().slice(0, 8)}`,
             now,
             oppId,
             `Scored ${score.priorityScore}/100 (${score.priorityTier}), $/min: $${score.moneyPerMinute}/min`,
             JSON.stringify({ score })
-          );
+          ]);
         }
 
         adapter.recordSuccess();

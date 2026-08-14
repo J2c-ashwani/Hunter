@@ -10,19 +10,19 @@ export async function GET(
   const { id } = await context.params;
   const db = getDb();
 
-  const opp = db.prepare('SELECT * FROM opportunities WHERE id = ?').get(id) as any;
+  const opp = await db.queryOne('SELECT * FROM opportunities WHERE id = ?', [id]);
   if (!opp) {
     return Response.json({ error: 'Opportunity not found' }, { status: 404 });
   }
 
   // Fetch Evidence
-  const evidence = db.prepare('SELECT * FROM opportunity_evidence WHERE opportunity_id = ?').get(id) as any;
+  const evidence = await db.queryOne('SELECT * FROM opportunity_evidence WHERE opportunity_id = ?', [id]);
 
   // Fetch Claims History
-  const claims = db.prepare('SELECT * FROM opportunity_claims WHERE opportunity_id = ? ORDER BY executed_at DESC').all(id) as any[];
+  const claims = await db.query('SELECT * FROM opportunity_claims WHERE opportunity_id = ? ORDER BY executed_at DESC', [id]);
 
   // Fetch Audit Logs
-  const auditLogs = db.prepare('SELECT * FROM audit_logs WHERE target_id = ? ORDER BY timestamp DESC').all(id) as any[];
+  const auditLogs = await db.query('SELECT * FROM audit_logs WHERE target_id = ? ORDER BY timestamp DESC', [id]);
 
   return Response.json({
     opportunity: {
@@ -69,8 +69,12 @@ export async function GET(
           sourceUrl: evidence.source_url,
           termsSnapshotText: evidence.terms_snapshot_text,
           rewardProofText: evidence.reward_proof_text,
-          eligibilityCitations: JSON.parse(evidence.eligibility_citations || '[]'),
-          automationPermissionCitations: JSON.parse(evidence.automation_permission_citations || '[]'),
+          eligibilityCitations: (() => {
+            try { return JSON.parse(evidence.eligibility_citations || '[]'); } catch { return []; }
+          })(),
+          automationPermissionCitations: (() => {
+            try { return JSON.parse(evidence.automation_permission_citations || '[]'); } catch { return []; }
+          })(),
           sha256Hash: evidence.sha256_hash,
           capturedAt: evidence.captured_at,
         }

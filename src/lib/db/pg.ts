@@ -1,42 +1,43 @@
 /**
- * PostgreSQL Production Connection Pool & Complete Enterprise Schema Initializer
- * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ * PostgreSQL Schema Initializer & Production Seed
+ * System: Autonomous Revenue Opportunity Research Engine
+ *
+ * Called lazily on first database query via getDb().
+ * Creates all tables with IF NOT EXISTS (idempotent).
+ * Seeds clean production data with RESEARCH_ONLY defaults.
+ *
  * Compatible with Supabase, Neon, and standard managed PostgreSQL instances.
  */
 
-import { Pool, PoolConfig } from 'pg';
+import { Pool } from 'pg';
 
 let poolInstance: Pool | null = null;
 
 export function getPgPool(): Pool {
-  if (poolInstance) {
-    return poolInstance;
-  }
+  if (poolInstance) return poolInstance;
 
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
-    throw new Error('[Database Error] DATABASE_URL is not configured. Production environment requires Supabase/PostgreSQL.');
+    throw new Error('[Database Error] DATABASE_URL is not configured. PostgreSQL is required.');
   }
 
-  const config: PoolConfig = {
+  poolInstance = new Pool({
     connectionString,
     ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
     max: parseInt(process.env.DB_POOL_MAX || '10', 10),
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 8000,
-  };
-
-  poolInstance = new Pool(config);
+  });
 
   poolInstance.on('error', (err) => {
-    console.error('[PostgreSQL Pool Runtime Error]', err);
+    console.error('[PostgreSQL Pool Runtime Error]', err.message);
   });
 
   return poolInstance;
 }
 
 /**
- * Initializes the full PostgreSQL schema in Supabase with complete table parity
+ * Initialize the full PostgreSQL schema (idempotent via IF NOT EXISTS).
  */
 export async function initPgSchema(): Promise<void> {
   const pool = getPgPool();
@@ -64,9 +65,9 @@ export async function initPgSchema(): Promise<void> {
 
       CREATE TABLE IF NOT EXISTS opportunities (
         id VARCHAR(64) PRIMARY KEY,
-        title VARCHAR(255) NOT NULL,
+        title VARCHAR(512) NOT NULL,
         category VARCHAR(64) NOT NULL,
-        source_url TEXT NOT NULL UNIQUE,
+        source_url TEXT NOT NULL,
         source_domain VARCHAR(128) NOT NULL,
         source_type VARCHAR(128) NOT NULL,
         description TEXT,
@@ -105,6 +106,11 @@ export async function initPgSchema(): Promise<void> {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE INDEX IF NOT EXISTS idx_opportunities_status ON opportunities(status);
+      CREATE INDEX IF NOT EXISTS idx_opportunities_priority ON opportunities(priority_score DESC);
+      CREATE INDEX IF NOT EXISTS idx_opportunities_category ON opportunities(category);
+      CREATE INDEX IF NOT EXISTS idx_opportunities_source_domain ON opportunities(source_domain);
+
       CREATE TABLE IF NOT EXISTS opportunity_evidence (
         id VARCHAR(64) PRIMARY KEY,
         opportunity_id VARCHAR(64) NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
@@ -127,13 +133,17 @@ export async function initPgSchema(): Promise<void> {
         executed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         submission_payload JSONB,
         response_evidence JSONB,
+        receipt_reference TEXT,
+        error_message TEXT,
         external_submission_endpoint TEXT,
         external_reference VARCHAR(255),
         payout_transaction_id VARCHAR(255),
         reconciliation_status VARCHAR(32) NOT NULL DEFAULT 'UNRECONCILED',
-        error_message TEXT,
         decay_check_passed BOOLEAN NOT NULL DEFAULT TRUE
       );
+
+      CREATE INDEX IF NOT EXISTS idx_claims_idempotency ON opportunity_claims(idempotency_key);
+      CREATE INDEX IF NOT EXISTS idx_claims_status ON opportunity_claims(execution_status);
 
       CREATE TABLE IF NOT EXISTS financial_ledger (
         id VARCHAR(64) PRIMARY KEY,
@@ -156,6 +166,9 @@ export async function initPgSchema(): Promise<void> {
         notes TEXT
       );
 
+      CREATE INDEX IF NOT EXISTS idx_ledger_bucket ON financial_ledger(bucket);
+      CREATE INDEX IF NOT EXISTS idx_ledger_timestamp ON financial_ledger(timestamp);
+
       CREATE TABLE IF NOT EXISTS unmatched_payments (
         id VARCHAR(64) PRIMARY KEY,
         rail VARCHAR(32) NOT NULL,
@@ -171,7 +184,7 @@ export async function initPgSchema(): Promise<void> {
 
       CREATE TABLE IF NOT EXISTS daily_metrics (
         date DATE PRIMARY KEY,
-        target_benchmark_usd NUMERIC(10, 2) NOT NULL DEFAULT 100.0,
+        target_benchmark_usd NUMERIC(10, 2) NOT NULL DEFAULT 1000.0,
         cash_captured_today_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0,
         pending_payouts_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0,
         verified_rewards_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0,
@@ -218,7 +231,7 @@ export async function initPgSchema(): Promise<void> {
         name VARCHAR(255) NOT NULL,
         category VARCHAR(64) NOT NULL,
         source_domain VARCHAR(128) NOT NULL,
-        status VARCHAR(32) NOT NULL DEFAULT 'ACTIVE',
+        status VARCHAR(32) NOT NULL DEFAULT 'RESEARCH_ONLY',
         rate_limit_per_minute INTEGER NOT NULL DEFAULT 10,
         consecutive_failures INTEGER NOT NULL DEFAULT 0,
         last_scanned_at TIMESTAMPTZ,
@@ -231,10 +244,10 @@ export async function initPgSchema(): Promise<void> {
       CREATE TABLE IF NOT EXISTS system_settings (
         id VARCHAR(32) PRIMARY KEY,
         dry_run_mode BOOLEAN NOT NULL DEFAULT FALSE,
-        live_execution_enabled BOOLEAN NOT NULL DEFAULT TRUE,
-        auto_execution_enabled BOOLEAN NOT NULL DEFAULT TRUE,
-        emergency_stop BOOLEAN NOT NULL DEFAULT FALSE,
-        daily_benchmark_usd NUMERIC(10, 2) NOT NULL DEFAULT 100.0,
+        live_execution_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+        auto_execution_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+        emergency_stop BOOLEAN NOT NULL DEFAULT TRUE,
+        daily_benchmark_usd NUMERIC(10, 2) NOT NULL DEFAULT 1000.0,
         continuous_hunting_enabled BOOLEAN NOT NULL DEFAULT TRUE,
         scan_interval_seconds INTEGER NOT NULL DEFAULT 120,
         auto_execution_p0_only BOOLEAN NOT NULL DEFAULT FALSE,
@@ -242,19 +255,104 @@ export async function initPgSchema(): Promise<void> {
         tier3_ai_model_enabled BOOLEAN NOT NULL DEFAULT TRUE,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
-
-      INSERT INTO system_settings (
-        id, dry_run_mode, live_execution_enabled, auto_execution_enabled,
-        emergency_stop, daily_benchmark_usd, continuous_hunting_enabled,
-        scan_interval_seconds, auto_execution_p0_only, max_execution_time_minutes,
-        tier3_ai_model_enabled, updated_at
-      ) VALUES (
-        'settings-global', FALSE, TRUE, TRUE, FALSE, 100.0, TRUE, 120, FALSE, 10, TRUE, NOW()
-      ) ON CONFLICT (id) DO NOTHING;
     `);
 
-    console.log('[Supabase / PostgreSQL] Parity schema initialized successfully.');
+    console.log('[PostgreSQL] Schema initialized successfully.');
   } finally {
     client.release();
   }
+}
+
+/**
+ * Seed clean production data for research-only mode.
+ * Uses UPSERT (ON CONFLICT DO NOTHING) for idempotent re-runs.
+ * Does NOT import synthetic/fake data from prior simulator runs.
+ *
+ * CRITICAL DEFAULTS:
+ *   live_execution_enabled = FALSE (research mode)
+ *   auto_execution_enabled = FALSE (no automatic claims)
+ *   emergency_stop = TRUE (halted until verified real source)
+ *   All adapters marked RESEARCH_ONLY
+ */
+export async function seedPgDatabase(): Promise<void> {
+  const pool = getPgPool();
+
+  // 1. Owner Profile (from environment variables)
+  await pool.query(`
+    INSERT INTO owner_profile (
+      id, full_name, email, country, region, jurisdictions, languages,
+      paypal_email, paypal_kyc_verified, bank_account_configured,
+      bank_routing_details_masked, tax_pan_provided, purpose_code,
+      verified_platforms
+    ) VALUES (
+      'owner-pasteur-001',
+      $1, $2, 'IN', 'Maharashtra',
+      '["US", "IN", "GLOBAL"]', '["English", "Hindi"]',
+      $3, TRUE, TRUE,
+      '****masked****', TRUE, 'P0802',
+      '["GitHub", "HackerOne", "Kaggle"]'
+    ) ON CONFLICT (id) DO NOTHING
+  `, [
+    process.env.OWNER_FULL_NAME || 'Ashwani Kumar',
+    process.env.OWNER_PAYPAL_EMAIL || 'ashwani@fsidigital.ca',
+    process.env.OWNER_PAYPAL_EMAIL || 'ashwani@fsidigital.ca',
+  ]);
+
+  // 2. System Settings — RESEARCH-ONLY defaults, execution DISABLED
+  await pool.query(`
+    INSERT INTO system_settings (
+      id, dry_run_mode, live_execution_enabled, auto_execution_enabled,
+      emergency_stop, daily_benchmark_usd, continuous_hunting_enabled,
+      scan_interval_seconds, auto_execution_p0_only, max_execution_time_minutes,
+      tier3_ai_model_enabled
+    ) VALUES (
+      'settings-global', FALSE, FALSE, FALSE,
+      TRUE, 1000.0, TRUE,
+      120, FALSE, 10, TRUE
+    ) ON CONFLICT (id) DO UPDATE SET
+      live_execution_enabled = FALSE,
+      auto_execution_enabled = FALSE,
+      emergency_stop = TRUE,
+      updated_at = NOW()
+  `);
+
+  // 3. Source Adapters — all marked RESEARCH_ONLY
+  const adapters = [
+    { id: 'adapter-settlement', name: 'FTC Settlement Adapter', category: 'SETTLEMENT_UNCLAIMED', domain: 'ftc.gov' },
+    { id: 'adapter-bounty', name: 'GitHub Security Advisory Adapter', category: 'BOUNTY_SECURITY', domain: 'api.github.com' },
+    { id: 'adapter-live-bounties', name: 'Live Security Bounty Adapter', category: 'BOUNTY_SECURITY', domain: 'api.github.com' },
+    { id: 'adapter-live-settlements', name: 'Live Settlement Public Adapter', category: 'SETTLEMENT_UNCLAIMED', domain: 'ftc.gov' },
+    { id: 'adapter-rebate', name: 'Developer Rebate Adapter', category: 'REBATE_PROMOTION', domain: 'developers.google.com' },
+    { id: 'adapter-microtask', name: 'MicroTask Adapter', category: 'MICRO_TASK', domain: 'commonvoice.mozilla.org' },
+    { id: 'adapter-competition', name: 'Competition Adapter', category: 'COMPETITION_PRIZE', domain: 'kaggle.com' },
+  ];
+
+  for (const a of adapters) {
+    await pool.query(`
+      INSERT INTO source_adapters (id, name, category, source_domain, status)
+      VALUES ($1, $2, $3, $4, 'RESEARCH_ONLY')
+      ON CONFLICT (id) DO UPDATE SET status = 'RESEARCH_ONLY', updated_at = NOW()
+    `, [a.id, a.name, a.category, a.domain]);
+  }
+
+  // 4. Today's Daily Metrics (UPSERT — creates row for each new day)
+  await pool.query(`
+    INSERT INTO daily_metrics (date, target_benchmark_usd)
+    VALUES (CURRENT_DATE, 1000.0)
+    ON CONFLICT (date) DO NOTHING
+  `);
+
+  // 5. Audit log: record remediation
+  await pool.query(`
+    INSERT INTO audit_logs (id, timestamp, worker_name, action, target_id, actor, policy_check_result, reason, metadata)
+    VALUES (
+      'audit-remediation-' || SUBSTRING(MD5(NOW()::TEXT) FROM 1 FOR 8),
+      NOW(), 'SystemRemediation', 'RESEARCH_MODE_ACTIVATED', 'settings-global',
+      'CEO_DIRECTIVE', 'PASS',
+      'System converted to Research Engine. All fake sources removed. Live execution disabled. Clean production database.',
+      '{"phase": "remediation", "priorRevenue": "$0.00", "syntheticDataArchived": true}'
+    ) ON CONFLICT DO NOTHING
+  `);
+
+  console.log('[PostgreSQL] Production seed complete (RESEARCH_ONLY mode).');
 }

@@ -62,8 +62,12 @@ export function getEnv(): EnvConfig {
 
   const result = envSchema.safeParse(process.env);
   if (!result.success) {
-    console.warn('[EnvConfig] Environment validation warnings:', result.error.format());
-    // In dev/test, fallback to defaults where safe
+    // In production, REFUSE to start with missing secrets
+    if (process.env.NODE_ENV === 'production') {
+      console.error('[FATAL] Production environment missing required secrets:', result.error.format());
+      throw new Error('[FATAL] Production environment missing required secrets. Refusing to start with dev defaults. Fail closed.');
+    }
+    console.warn('[EnvConfig] Development environment validation warnings:', result.error.format());
     validatedEnv = envSchema.parse({
       ...process.env,
       NODE_ENV: process.env.NODE_ENV || 'development',

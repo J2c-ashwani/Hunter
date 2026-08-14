@@ -10,31 +10,31 @@ export class EmergencyStopManager {
   /**
    * Checks whether Emergency Stop is currently active
    */
-  public static isEmergencyStopActive(): boolean {
+  public static async isEmergencyStopActive(): Promise<boolean> {
     const db = getDb();
-    const row = db.prepare('SELECT emergency_stop FROM system_settings WHERE id = ?').get('settings-global') as { emergency_stop: number } | undefined;
+    const row = await db.queryOne('SELECT emergency_stop FROM system_settings WHERE id = ?', ['settings-global']) as { emergency_stop: number } | undefined;
     return Boolean(row?.emergency_stop);
   }
 
   /**
    * Triggers or clears the Emergency Stop
    */
-  public static setEmergencyStop(active: boolean, reason: string, actor: 'OWNER' | 'AUTONOMOUS_AGENT' = 'OWNER'): boolean {
+  public static async setEmergencyStop(active: boolean, reason: string, actor: 'OWNER' | 'AUTONOMOUS_AGENT' = 'OWNER'): Promise<boolean> {
     const db = getDb();
     const now = new Date().toISOString();
 
-    db.prepare(`
+    await db.execute(`
       UPDATE system_settings
       SET emergency_stop = ?, updated_at = ?
       WHERE id = 'settings-global'
-    `).run(active ? 1 : 0, now);
+    `, [active ? 1 : 0, now]);
 
     // Record audit log
-    db.prepare(`
+    await db.execute(`
       INSERT INTO audit_logs (
         id, timestamp, worker_name, action, target_id, actor, policy_check_result, reason, metadata
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    `, [
       `audit-${randomUUID().slice(0, 8)}`,
       now,
       'EmergencyStopManager',
@@ -44,14 +44,14 @@ export class EmergencyStopManager {
       active ? 'BLOCKED' : 'PASS',
       reason,
       JSON.stringify({ emergencyStop: active })
-    );
+    ]);
 
     // Record security event
-    db.prepare(`
+    await db.execute(`
       INSERT INTO security_events (
         id, timestamp, severity, event_type, source_domain, details, sanitized_payload_summary
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    `, [
       `sec-${randomUUID().slice(0, 8)}`,
       now,
       active ? 'CRITICAL' : 'INFO',
@@ -59,7 +59,7 @@ export class EmergencyStopManager {
       'system.internal',
       `Emergency stop status changed to: ${active ? 'ENGAGED' : 'DISENGAGED'} by ${actor}. Reason: ${reason}`,
       `State: ${active}`
-    );
+    ]);
 
     return active;
   }

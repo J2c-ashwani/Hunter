@@ -60,7 +60,7 @@ export async function GET(req: NextRequest) {
       break;
   }
 
-  const rows = db.prepare(sql).all(...params) as any[];
+  const rows = await db.query(sql, params) as any[];
 
   // Convert snake_case to camelCase
   const opportunities = rows.map((r) => ({

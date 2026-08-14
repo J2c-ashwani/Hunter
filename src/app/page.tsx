@@ -131,6 +131,10 @@ export default function DashboardPage() {
         onRefresh={() => setRefreshKey((k) => k + 1)}
       />
 
+      <div style={{ background: '#1a1a2e', color: '#e94560', padding: '12px 20px', textAlign: 'center', fontWeight: 'bold', fontSize: '14px', letterSpacing: '0.5px', borderBottom: '2px solid #e94560' }}>
+        ⚠️ RESEARCH MODE — No live execution. No revenue sources verified. System is observing and scoring opportunities only.
+      </div>
+
       <div className="p-6 space-y-6 max-w-7xl mx-auto w-full">
         {/* Autonomous-First Mission Status & Live Cash Matrix */}
         <div className="p-4 rounded-xl bg-slate-900/60 border border-emerald-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xl">
@@ -141,7 +145,7 @@ export default function DashboardPage() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-400">
-                  Mission Mode: Autonomous-First Cash Capture
+                  Mission Mode: Autonomous-First Research Engine
                 </span>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/60">
                   Zero-Touch Active
@@ -155,7 +159,7 @@ export default function DashboardPage() {
 
           <div className="flex items-center gap-4 text-right">
             <div className="px-3 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
-              <div className="text-[10px] font-mono text-slate-400">Autonomous Capture Rate</div>
+              <div className="text-[10px] font-mono text-slate-400">Autonomous Research Rate</div>
               <div className="text-sm font-bold font-mono text-emerald-400">{autoRate}%</div>
             </div>
             <div className="px-3 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
