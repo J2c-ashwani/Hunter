@@ -20,13 +20,18 @@ export class LiveSecurityBountyAdapter extends BaseSourceAdapter {
     const candidates: SourceCandidate[] = [];
 
     try {
-      // Live query to public GitHub Security Advisories API
       const url = 'https://api.github.com/advisories?per_page=5&type=reviewed';
+      const headers: Record<string, string> = {
+        'User-Agent': 'ResilientPasteur-BountyHunter/1.0',
+        Accept: 'application/vnd.github+json',
+      };
+      if (process.env.GITHUB_TOKEN) {
+        headers['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
+      }
+
       const response = await SafeHttpClient.safeFetch(url, {
         timeoutMs: 8000,
-        headers: {
-          'User-Agent': 'ResilientPasteur-BountyHunter/1.0',
-        },
+        headers,
       });
 
       if (response.ok && response.text) {
