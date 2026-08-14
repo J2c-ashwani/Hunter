@@ -47,6 +47,9 @@ services:
     plan: starter
     region: oregon
     maxmemoryPolicy: allkeys-lru
+    ipAllowList:
+      - source: 0.0.0.0/0
+        description: Vercel and Worker Access
 
 # ------------------------------------------------------------------------------
 # 3. Managed PostgreSQL Database (Shared State Store)
