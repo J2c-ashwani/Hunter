@@ -1,7 +1,7 @@
 # ==============================================================================
-# RENDER INFRASTRUCTURE-AS-CODE BLUEPRINT
-# Project: Resilient Pasteur Autonomous Opportunity Hunter & Cash Capture Agent
-# Architecture: 24/7 Background Worker + Managed PostgreSQL + Managed Redis
+# RENDER INFRASTRUCTURE-AS-CODE BLUEPRINT (SUPABASE INTEGRATED)
+# Project: Hunter (Autonomous Opportunity Hunter & Cash Capture Agent)
+# Architecture: 24/7 Background Worker + Managed Supabase PostgreSQL
 # ==============================================================================
 
 services:
@@ -11,7 +11,7 @@ services:
   - type: worker
     name: pasteur-hunter-worker
     runtime: node
-    plan: starter # Starter plan supports uninterrupted 24/7 execution
+    plan: starter
     region: oregon
     buildCommand: npm ci && npm run build
     startCommand: npm run daemon
@@ -19,47 +19,16 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-      - key: DATABASE_URL
-        fromDatabase:
-          name: pasteur-postgres
-          property: connectionString
-      - key: REDIS_URL
-        fromService:
-          type: redis
-          name: pasteur-redis
-          property: connectionString
-      - key: INTERNAL_WORKER_SECRET
-        generateValue: true
-      - key: AUTH_SECRET
-        generateValue: true
+      - key: DB_SSL
+        value: "true"
       - key: AI_MODEL_NAME
         value: gemini-2.0-flash
       - key: PAYPAL_ENVIRONMENT
-        value: live
+        value: sandbox
       - key: LOG_LEVEL
         value: info
-
-  # ----------------------------------------------------------------------------
-  # 2. Managed Redis Service (Distributed Job Queues)
-  # ----------------------------------------------------------------------------
-  - type: redis
-    name: pasteur-redis
-    plan: starter
-    region: oregon
-    maxmemoryPolicy: allkeys-lru
-    ipAllowList:
-      - source: 0.0.0.0/0
-        description: Vercel and Worker Access
-
-# ------------------------------------------------------------------------------
-# 3. Managed PostgreSQL Database (Shared State Store)
-# ------------------------------------------------------------------------------
-databases:
-  - name: pasteur-postgres
-    plan: starter
-    region: oregon
-    databaseName: resilient_pasteur_db
-    user: pasteur_user
-    ipAllowList:
-      - source: 0.0.0.0/0
-        description: Vercel Edge Serverless Functions
+      # Inject in Render Worker Dashboard:
+      # - DATABASE_URL (Supabase Connection Pooler URI)
+      # - GITHUB_TOKEN (Personal Access Token)
+      # - AUTH_SECRET
+      # - INTERNAL_WORKER_SECRET
