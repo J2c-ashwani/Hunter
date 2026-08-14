@@ -25,7 +25,7 @@ services:
           property: connectionString
       - key: REDIS_URL
         fromService:
-          type: keyvalue
+          type: redis
           name: pasteur-redis
           property: connectionString
       - key: INTERNAL_WORKER_SECRET
@@ -38,27 +38,22 @@ services:
         value: live
       - key: LOG_LEVEL
         value: info
-      # Secrets to provide manually in Render Dashboard:
-      # - GEMINI_API_KEY
-      # - PAYPAL_CLIENT_ID
-      # - PAYPAL_CLIENT_SECRET
-      # - GITHUB_TOKEN
+
+  # ----------------------------------------------------------------------------
+  # 2. Managed Redis Service (Distributed Job Queues)
+  # ----------------------------------------------------------------------------
+  - type: redis
+    name: pasteur-redis
+    plan: starter
+    region: oregon
+    maxmemoryPolicy: allkeys-lru
 
 # ------------------------------------------------------------------------------
-# 2. Managed PostgreSQL Database (Shared State Store)
+# 3. Managed PostgreSQL Database (Shared State Store)
 # ------------------------------------------------------------------------------
 databases:
   - name: pasteur-postgres
-    plan: starter # Starter plan with automated daily backups & persistent storage
+    plan: starter
     region: oregon
     databaseName: resilient_pasteur_db
     user: pasteur_user
-
-# ------------------------------------------------------------------------------
-# 3. Managed Redis / Key Value (Distributed Job Queues)
-# ------------------------------------------------------------------------------
-keyvalues:
-  - name: pasteur-redis
-    plan: starter # Redis-compatible Key Value queue
-    region: oregon
-    maxmemoryPolicy: allkeys-lru
