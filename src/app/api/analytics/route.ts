@@ -1,10 +1,12 @@
 import { NextRequest } from 'next/server';
 import { getDb } from '@/lib/db';
+import { EmpiricalMetricsEngine } from '@/lib/engine/empirical-metrics';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const db = getDb();
+  const funnelStats = EmpiricalMetricsEngine.calculateFunnel();
 
   // Fetch 30 days of metrics
   const dailyMetrics = db.prepare(`
@@ -48,6 +50,7 @@ export async function GET() {
     metrics: dailyMetrics.reverse(), // Ascending date order for charts
     categoryStats,
     rejectionStats,
+    funnelStats,
     summary: {
       totalCaptured30d: Number(totalCaptured30d.toFixed(2)),
       avgDailyYield,

@@ -193,6 +193,9 @@ export interface LedgerSummary {
   rejectedValueUsd: number;
   totalFeesUsd: number;
   netClearedUsd: number;
+  paypalClearedUsd?: number;
+  bankClearedUsd?: number;
+  platformClearedUsd?: number;
   totalEntriesCount: number;
 }
 

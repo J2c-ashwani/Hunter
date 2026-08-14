@@ -142,6 +142,22 @@ export class LedgerEngine {
       }
     }
 
+    // Rail breakdowns for confirmed received
+    const paypalTotal = (db.prepare(`
+      SELECT SUM(net_usd_equivalent) as total FROM financial_ledger
+      WHERE bucket = 'RECEIVED_CONFIRMED' AND payout_method = 'PAYPAL'
+    `).get() as any)?.total || 0;
+
+    const bankTotal = (db.prepare(`
+      SELECT SUM(net_usd_equivalent) as total FROM financial_ledger
+      WHERE bucket = 'RECEIVED_CONFIRMED' AND payout_method IN ('BANK_TRANSFER', 'ACH', 'WIRE')
+    `).get() as any)?.total || 0;
+
+    const platformTotal = (db.prepare(`
+      SELECT SUM(net_usd_equivalent) as total FROM financial_ledger
+      WHERE bucket = 'RECEIVED_CONFIRMED' AND payout_method NOT IN ('PAYPAL', 'BANK_TRANSFER', 'ACH', 'WIRE')
+    `).get() as any)?.total || 0;
+
     return {
       discoveredValueUsd: Number(discovered.toFixed(2)),
       eligibleValueUsd: Number(eligible.toFixed(2)),
@@ -152,6 +168,9 @@ export class LedgerEngine {
       rejectedValueUsd: Number(rejected.toFixed(2)),
       totalFeesUsd: Number(fees.toFixed(2)),
       netClearedUsd: Number(confirmed.toFixed(2)),
+      paypalClearedUsd: Number(paypalTotal.toFixed(2)),
+      bankClearedUsd: Number(bankTotal.toFixed(2)),
+      platformClearedUsd: Number(platformTotal.toFixed(2)),
       totalEntriesCount: totalCount,
     };
   }

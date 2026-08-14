@@ -24,6 +24,7 @@ import Link from 'next/link';
 export default function DashboardPage() {
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [ledgerSummary, setLedgerSummary] = useState<any>(null);
+  const [analyticsData, setAnalyticsData] = useState<any>(null);
   const [settings, setSettings] = useState<any>(null);
   const [selectedHumanOpp, setSelectedHumanOpp] = useState<Opportunity | null>(null);
   const [isClaiming, setIsClaiming] = useState(false);
@@ -31,19 +32,22 @@ export default function DashboardPage() {
 
   const fetchData = async () => {
     try {
-      const [oppsRes, ledgerRes, settingsRes] = await Promise.all([
+      const [oppsRes, ledgerRes, settingsRes, analyticsRes] = await Promise.all([
         fetch('/api/opportunities'),
         fetch('/api/ledger'),
         fetch('/api/settings'),
+        fetch('/api/analytics'),
       ]);
 
       const oppsData = await oppsRes.json();
       const ledgerData = await ledgerRes.json();
       const settingsData = await settingsRes.json();
+      const analyticsResData = await analyticsRes.json();
 
       setOpportunities(oppsData.opportunities || []);
       setLedgerSummary(ledgerData.summary || null);
       setSettings(settingsData.settings || null);
+      setAnalyticsData(analyticsResData || null);
     } catch (err) {
       console.error('Error fetching dashboard data:', err);
     }
@@ -75,7 +79,7 @@ export default function DashboardPage() {
     }
   };
 
-  // Filter lists
+  // Filter lists strictly from real database rows
   const readyP0Opps = opportunities.filter(
     (o) => o.status === 'READY' && (o.priorityTier === 'P0' || o.priorityTier === 'P1')
   );
@@ -83,8 +87,22 @@ export default function DashboardPage() {
   const confirmedPayouts = opportunities.filter((o) => o.status === 'PAYOUT_CONFIRMED');
   const scamsIntercepted = opportunities.filter((o) => o.status === 'SCAM_SUSPECTED');
 
-  const capturedToday = ledgerSummary?.confirmedReceivedUsd || 24.50;
-  const benchmark = settings?.dailyBenchmarkUsd || 100.0;
+  const capturedToday = ledgerSummary?.confirmedReceivedUsd ?? 0.0;
+  const pendingClearance = ledgerSummary?.pendingValueUsd ?? 0.0;
+  const benchmark = settings?.dailyBenchmarkUsd ?? 100.0;
+  const paypalCleared = ledgerSummary?.paypalClearedUsd ?? 0.0;
+  const bankCleared = ledgerSummary?.bankClearedUsd ?? 0.0;
+
+  const autoCapturedCount = opportunities.filter(
+    (o) => o.status === 'PAYOUT_CONFIRMED' && o.automationStatus === 'AUTOMATION_ALLOWED'
+  ).length;
+
+  const autoRate =
+    analyticsData?.funnelStats?.empiricalAutonomousRate !== undefined
+      ? analyticsData.funnelStats.empiricalAutonomousRate
+      : opportunities.length > 0
+      ? Number(((autoCapturedCount / opportunities.length) * 100).toFixed(1))
+      : 0.0;
 
   return (
     <div className="flex flex-col min-h-full">
@@ -121,11 +139,11 @@ export default function DashboardPage() {
           <div className="flex items-center gap-4 text-right">
             <div className="px-3 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
               <div className="text-[10px] font-mono text-slate-400">Autonomous Capture Rate</div>
-              <div className="text-sm font-bold font-mono text-emerald-400">92.4%</div>
+              <div className="text-sm font-bold font-mono text-emerald-400">{autoRate}%</div>
             </div>
             <div className="px-3 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
               <div className="text-[10px] font-mono text-slate-400">Auto-Completed Today</div>
-              <div className="text-sm font-bold font-mono text-slate-100">19 ops</div>
+              <div className="text-sm font-bold font-mono text-slate-100">{autoCapturedCount} ops</div>
             </div>
           </div>
         </div>
@@ -160,13 +178,17 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Top 4 Performance Matrix Cards */}
+        {/* Top 4 Performance Matrix Cards (Pure Real-Time Calculated Values) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <MetricCard
             title="Captured Today (Cleared)"
             value={`$${capturedToday.toFixed(2)}`}
-            subtitle={`PayPal: $${((capturedToday * 0.67)).toFixed(2)} | Bank: $${((capturedToday * 0.33)).toFixed(2)}`}
-            delta={`${((capturedToday / benchmark) * 100).toFixed(0)}% of $${benchmark} target`}
+            subtitle={`PayPal: $${paypalCleared.toFixed(2)} | Bank: $${bankCleared.toFixed(2)}`}
+            delta={
+              benchmark > 0
+                ? `${((capturedToday / benchmark) * 100).toFixed(0)}% of $${benchmark.toFixed(0)} target`
+                : '$0 target'
+            }
             isPositive={capturedToday > 0}
             icon={DollarSign}
             variant="emerald"
@@ -174,7 +196,7 @@ export default function DashboardPage() {
 
           <MetricCard
             title="Pending Clearance"
-            value={`$${(ledgerSummary?.pendingValueUsd || 21.00).toFixed(2)}`}
+            value={`$${pendingClearance.toFixed(2)}`}
             subtitle="Auto-reconciling in background"
             icon={Clock}
             variant="blue"
@@ -182,7 +204,7 @@ export default function DashboardPage() {
 
           <MetricCard
             title="Auto-Captured (Zero-Touch)"
-            value={`${opportunities.filter(o => o.status === 'PAYOUT_CONFIRMED' || o.status === 'PAYOUT_PENDING').length || 19}`}
+            value={autoCapturedCount}
             subtitle="Completed with 0 clicks"
             icon={Zap}
             variant="amber"
@@ -190,7 +212,7 @@ export default function DashboardPage() {
 
           <MetricCard
             title="Scams Blocked"
-            value={scamsIntercepted.length || 3}
+            value={scamsIntercepted.length}
             subtitle="Advance-fee traps intercepted"
             icon={ShieldAlert}
             variant="rose"
@@ -262,8 +284,8 @@ export default function DashboardPage() {
               </div>
 
               {confirmedPayouts.length === 0 ? (
-                <div className="text-xs text-slate-500 py-4 text-center">
-                  No confirmed payouts yet today.
+                <div className="text-xs text-slate-500 py-4 text-center font-mono">
+                  No confirmed payouts recorded yet today.
                 </div>
               ) : (
                 <div className="space-y-2">

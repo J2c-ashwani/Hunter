@@ -12,7 +12,7 @@ interface HeaderProps {
 }
 
 export function Header({
-  capturedToday = 24.50,
+  capturedToday = 0.0,
   dailyBenchmark = 100.0,
   isHunting = true,
   emergencyStop = false,
