@@ -44,8 +44,8 @@ export const envSchema = z.object({
   PAYPAL_ENVIRONMENT: z.enum(['sandbox', 'live']).default('sandbox'),
   PAYPAL_WEBHOOK_ID: z.string().optional(),
   OWNER_FULL_NAME: z.string().default('Ashwani Kumar'),
-  OWNER_PAYPAL_EMAIL: z.string().email().default('ashwani.kumar.payout@gmail.com'),
-  OWNER_PAN_NUMBER: z.string().default('ABCDE1234F'),
+  OWNER_PAYPAL_EMAIL: z.string().email().default('ashwani@fsidigital.ca'),
+  OWNER_PAN_NUMBER: z.string().optional(),
 
   // 8. Observability & Monitoring
   SENTRY_DSN: z.string().optional(),
