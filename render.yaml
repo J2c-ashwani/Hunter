@@ -57,3 +57,6 @@ databases:
     region: oregon
     databaseName: resilient_pasteur_db
     user: pasteur_user
+    ipAllowList:
+      - source: 0.0.0.0/0
+        description: Vercel Edge Serverless Functions
