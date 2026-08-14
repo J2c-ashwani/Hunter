@@ -204,7 +204,7 @@ export default function PayoutLedgerPage() {
                       </span>
                     </td>
                     <td className="p-3.5 font-bold text-emerald-400">
-                      ${entry.netUsdEquivalent.toFixed(2)}
+                      ${(Number(entry.netUsdEquivalent) || 0).toFixed(2)}
                     </td>
                     <td className="p-3.5 text-slate-300">{entry.payoutMethod}</td>
                     <td className="p-3.5 text-slate-300 text-[10px]">

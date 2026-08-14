@@ -109,7 +109,7 @@ export default function SourcesPage() {
 
                 <div>
                   <div className="text-[10px] text-slate-500">Total Yield</div>
-                  <div className="font-bold text-emerald-400">${ad.total_yield_usd.toFixed(2)}</div>
+                  <div className="font-bold text-emerald-400">${(Number(ad.total_yield_usd) || 0).toFixed(2)}</div>
                 </div>
               </div>
 

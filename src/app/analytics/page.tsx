@@ -42,7 +42,15 @@ export default function AnalyticsPage() {
     );
   }
 
-  const { metrics, categoryStats, rejectionStats, summary } = analytics;
+  const metrics = Array.isArray(analytics?.metrics) ? analytics.metrics : [];
+  const summary = analytics?.summary || {
+    totalCaptured30d: 0,
+    avgDailyYield: 0,
+    benchmarkTarget: 100,
+    totalScamsRejected: 0,
+    profitableDaysCount: 0,
+    activeDays: 0,
+  };
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-8">
@@ -61,7 +69,7 @@ export default function AnalyticsPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <MetricCard
           title="30-Day Total Captured"
-          value={`$${summary.totalCaptured30d.toFixed(2)}`}
+          value={`$${(Number(summary.totalCaptured30d) || 0).toFixed(2)}`}
           subtitle="Net verified cleared funds"
           icon={DollarSign}
           variant="emerald"
@@ -69,15 +77,15 @@ export default function AnalyticsPage() {
 
         <MetricCard
           title="Average Daily Yield"
-          value={`$${summary.avgDailyYield.toFixed(2)} / day`}
-          subtitle={`Benchmark: $${summary.benchmarkTarget.toFixed(2)}`}
+          value={`$${(Number(summary.avgDailyYield) || 0).toFixed(2)} / day`}
+          subtitle={`Benchmark: $${(Number(summary.benchmarkTarget) || 100).toFixed(2)}`}
           icon={TrendingUp}
           variant="blue"
         />
 
         <MetricCard
           title="Scams Blocked (30D)"
-          value={summary.totalScamsRejected}
+          value={summary.totalScamsRejected ?? 0}
           subtitle="Advance-fee traps filtered"
           icon={ShieldCheck}
           variant="rose"
@@ -85,7 +93,7 @@ export default function AnalyticsPage() {
 
         <MetricCard
           title="Profitable Hunting Days"
-          value={`${summary.profitableDaysCount} / ${summary.activeDays}`}
+          value={`${summary.profitableDaysCount ?? 0} / ${summary.activeDays ?? 0}`}
           subtitle="100% Zero-Cash Guaranteed"
           icon={Zap}
           variant="amber"
@@ -115,37 +123,44 @@ export default function AnalyticsPage() {
 
         {/* CSS Bar Chart */}
         <div className="pt-4 h-48 flex items-end gap-1.5 overflow-x-auto border-b border-slate-800 pb-2">
-          {metrics.map((m: any) => {
-            const heightPct = Math.min(100, (m.cash_captured_today_usd / 150) * 100);
-            const metBenchmark = m.cash_captured_today_usd >= 100;
+          {metrics.length === 0 ? (
+            <div className="w-full text-center text-xs text-slate-500 py-12 font-mono">
+              No daily telemetry records yet for the active 30-day window.
+            </div>
+          ) : (
+            metrics.map((m: any) => {
+              const cash = Number(m.cash_captured_today_usd) || 0;
+              const heightPct = Math.min(100, (cash / 150) * 100);
+              const metBenchmark = cash >= 100;
 
-            return (
-              <div
-                key={m.date}
-                className="flex-1 min-w-[20px] flex flex-col items-center gap-1 group relative cursor-pointer"
-              >
-                {/* Tooltip on hover */}
-                <div className="opacity-0 group-hover:opacity-100 transition absolute -top-12 z-20 bg-slate-900 border border-slate-700 text-[10px] font-mono p-1.5 rounded shadow-lg whitespace-nowrap pointer-events-none">
-                  <div>{m.date}</div>
-                  <div className="text-emerald-400 font-bold">${m.cash_captured_today_usd.toFixed(2)}</div>
-                </div>
-
+              return (
                 <div
-                  className={`w-full rounded-t transition-all ${
-                    m.cash_captured_today_usd === 0
-                      ? 'bg-slate-800 h-1'
-                      : metBenchmark
-                      ? 'bg-gradient-to-t from-emerald-600 to-cyan-400'
-                      : 'bg-emerald-500/80 hover:bg-emerald-400'
-                  }`}
-                  style={{ height: `${Math.max(4, heightPct)}%` }}
-                />
-                <span className="text-[9px] font-mono text-slate-500 rotate-45 origin-left pt-2">
-                  {m.date.slice(5)}
-                </span>
-              </div>
-            );
-          })}
+                  key={m.date}
+                  className="flex-1 min-w-[20px] flex flex-col items-center gap-1 group relative cursor-pointer"
+                >
+                  {/* Tooltip on hover */}
+                  <div className="opacity-0 group-hover:opacity-100 transition absolute -top-12 z-20 bg-slate-900 border border-slate-700 text-[10px] font-mono p-1.5 rounded shadow-lg whitespace-nowrap pointer-events-none">
+                    <div>{m.date}</div>
+                    <div className="text-emerald-400 font-bold">${cash.toFixed(2)}</div>
+                  </div>
+
+                  <div
+                    className={`w-full rounded-t transition-all ${
+                      cash === 0
+                        ? 'bg-slate-800 h-1'
+                        : metBenchmark
+                        ? 'bg-gradient-to-t from-emerald-600 to-cyan-400'
+                        : 'bg-emerald-500/80 hover:bg-emerald-400'
+                    }`}
+                    style={{ height: `${Math.max(4, heightPct)}%` }}
+                  />
+                  <span className="text-[9px] font-mono text-slate-500 rotate-45 origin-left pt-2">
+                    {m.date ? String(m.date).slice(5) : ''}
+                  </span>
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
 

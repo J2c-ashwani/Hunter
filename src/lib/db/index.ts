@@ -9,7 +9,11 @@
  * SQL uses ? placeholders; the PG driver auto-converts to $1,$2,...
  */
 
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
+
+// Parse PostgreSQL NUMERIC/DECIMAL (OID 1700) and BIGINT (OID 20) as JavaScript numbers
+types.setTypeParser(1700, (val: string) => parseFloat(val));
+types.setTypeParser(20, (val: string) => parseInt(val, 10));
 
 // ── Public Interface ──────────────────────────────────────────────
 

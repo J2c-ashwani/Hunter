@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const db = getDb();
-  const funnelStats = EmpiricalMetricsEngine.calculateFunnel();
+  const funnelStats = await EmpiricalMetricsEngine.calculateFunnel();
 
   // Fetch 30 days of metrics
   const dailyMetrics = await db.query(`
@@ -38,10 +38,11 @@ export async function GET() {
   let nonZeroDays = 0;
 
   for (const d of dailyMetrics) {
-    totalCaptured30d += d.cash_captured_today_usd;
-    totalOpportunitiesFound += d.opportunities_found;
-    totalScamsRejected += d.scams_rejected;
-    if (d.cash_captured_today_usd > 0) nonZeroDays += 1;
+    const cash = Number(d.cash_captured_today_usd) || 0;
+    totalCaptured30d += cash;
+    totalOpportunitiesFound += Number(d.opportunities_found) || 0;
+    totalScamsRejected += Number(d.scams_rejected) || 0;
+    if (cash > 0) nonZeroDays += 1;
   }
 
   const avgDailyYield = Number((totalCaptured30d / Math.max(1, dailyMetrics.length)).toFixed(2));

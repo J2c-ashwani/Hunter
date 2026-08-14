@@ -170,19 +170,19 @@ export default function OpportunityDetailPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 font-mono">
         <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
           <div className="text-[10px] text-slate-500 uppercase">Gross Reward</div>
-          <div className="text-lg font-bold text-emerald-400">${opp.rewardAmount.toFixed(2)}</div>
+          <div className="text-lg font-bold text-emerald-400">${(Number(opp.rewardAmount) || 0).toFixed(2)}</div>
           <div className="text-[10px] text-slate-400">{opp.payoutMethod}</div>
         </div>
 
         <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
           <div className="text-[10px] text-slate-500 uppercase">Execution Time</div>
           <div className="text-lg font-bold text-slate-200">{opp.estimatedTimeSeconds}s</div>
-          <div className="text-[10px] text-slate-400">~{(opp.estimatedTimeSeconds / 60).toFixed(1)} mins</div>
+          <div className="text-[10px] text-slate-400">~{((Number(opp.estimatedTimeSeconds) || 0) / 60).toFixed(1)} mins</div>
         </div>
 
         <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
           <div className="text-[10px] text-slate-500 uppercase">Money / Minute</div>
-          <div className="text-lg font-bold text-cyan-400">${opp.moneyPerMinute.toFixed(2)}/min</div>
+          <div className="text-lg font-bold text-cyan-400">${(Number(opp.moneyPerMinute) || 0).toFixed(2)}/min</div>
           <div className="text-[10px] text-slate-400">Expected net rate</div>
         </div>
 

@@ -73,7 +73,7 @@ export default function HumanRequiredPage() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-mono text-emerald-400 font-bold text-sm">
-                    ${opp.rewardAmount.toFixed(2)} USD
+                    ${(Number(opp.rewardAmount) || 0).toFixed(2)} USD
                   </span>
                   <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-700/60">
                     {opp.humanActionRequiredReason || 'KYC / DECLARATION'}

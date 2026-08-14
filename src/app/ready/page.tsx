@@ -67,7 +67,7 @@ export default function ReadyQueuePage() {
     fetchReadyOpps();
   };
 
-  const totalReadyValue = opportunities.reduce((acc, o) => acc + o.rewardAmount, 0);
+  const totalReadyValue = opportunities.reduce((acc, o) => acc + (Number(o.rewardAmount) || 0), 0);
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">

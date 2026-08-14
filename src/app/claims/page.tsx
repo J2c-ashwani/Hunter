@@ -81,7 +81,7 @@ export default function ClaimsHistoryPage() {
                     </td>
                     <td className="p-4 text-slate-400 text-[11px]">{c.category}</td>
                     <td className="p-4 font-bold text-emerald-400">
-                      ${c.rewardAmount.toFixed(2)} {c.rewardCurrency}
+                      ${(Number(c.rewardAmount) || 0).toFixed(2)} {c.rewardCurrency}
                     </td>
                     <td className="p-4">
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950/70 text-emerald-300 border border-emerald-800/60">
