@@ -1,0 +1,61 @@
+import { NextRequest } from 'next/server';
+import { getDb } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const db = getDb();
+  const settings = db.prepare('SELECT * FROM system_settings WHERE id = ?').get('settings-global') as any;
+
+  if (!settings) {
+    return Response.json({ error: 'Settings not found' }, { status: 404 });
+  }
+
+  return Response.json({
+    settings: {
+      id: settings.id,
+      dryRunMode: Boolean(settings.dry_run_mode),
+      liveExecutionEnabled: Boolean(settings.live_execution_enabled),
+      emergencyStop: Boolean(settings.emergency_stop),
+      dailyBenchmarkUsd: settings.daily_benchmark_usd,
+      continuousHuntingEnabled: Boolean(settings.continuous_hunting_enabled),
+      scanIntervalSeconds: settings.scan_interval_seconds,
+      autoExecutionP0Only: Boolean(settings.auto_execution_p0_only),
+      maxExecutionTimeMinutes: settings.max_execution_time_minutes,
+      tier3AiModelEnabled: Boolean(settings.tier3_ai_model_enabled),
+      updatedAt: settings.updated_at,
+    },
+  });
+}
+
+export async function PUT(req: NextRequest) {
+  const body = await req.json();
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  db.prepare(`
+    UPDATE system_settings
+    SET dry_run_mode = ?,
+        live_execution_enabled = ?,
+        daily_benchmark_usd = ?,
+        continuous_hunting_enabled = ?,
+        scan_interval_seconds = ?,
+        auto_execution_p0_only = ?,
+        max_execution_time_minutes = ?,
+        tier3_ai_model_enabled = ?,
+        updated_at = ?
+    WHERE id = 'settings-global'
+  `).run(
+    body.dryRunMode ? 1 : 0,
+    body.liveExecutionEnabled ? 1 : 0,
+    body.dailyBenchmarkUsd ?? 100.0,
+    body.continuousHuntingEnabled ? 1 : 0,
+    body.scanIntervalSeconds ?? 300,
+    body.autoExecutionP0Only ? 1 : 0,
+    body.maxExecutionTimeMinutes ?? 10,
+    body.tier3AiModelEnabled ? 1 : 0,
+    now
+  );
+
+  return Response.json({ success: true, message: 'Settings updated successfully.' });
+}

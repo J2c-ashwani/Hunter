@@ -1,0 +1,188 @@
+/**
+ * 24/7 Background Worker Supervisor & Orchestrator
+ * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ */
+
+import { DiscoveryWorker } from './discovery';
+import { ExecutionWorker } from './execution';
+import { PayoutMonitorWorker } from './payout-monitor';
+import { EmergencyStopManager } from '../engine/emergency';
+import { getDb } from '../db';
+
+export interface TelemetryLog {
+  id: string;
+  timestamp: string;
+  worker: string;
+  message: string;
+  type: 'INFO' | 'SUCCESS' | 'WARN' | 'ERROR' | 'ALERT';
+}
+
+class WorkerOrchestrator {
+  private discoveryWorker = new DiscoveryWorker();
+  private executionWorker = new ExecutionWorker();
+  private payoutWorker = new PayoutMonitorWorker();
+  
+  private isRunning = false;
+  private timer: NodeJS.Timeout | null = null;
+  private telemetryLogs: TelemetryLog[] = [];
+  private eventListeners: ((log: TelemetryLog) => void)[] = [];
+
+  constructor() {
+    this.addLog('Orchestrator', '24/7 Autonomous Opportunity Hunter supervisor initialized.', 'INFO');
+  }
+
+  public addLog(worker: string, message: string, type: 'INFO' | 'SUCCESS' | 'WARN' | 'ERROR' | 'ALERT' = 'INFO') {
+    const log: TelemetryLog = {
+      id: Math.random().toString(36).substring(2, 9),
+      timestamp: new Date().toISOString(),
+      worker,
+      message,
+      type,
+    };
+    this.telemetryLogs.unshift(log);
+    if (this.telemetryLogs.length > 200) {
+      this.telemetryLogs.pop();
+    }
+    this.notifyListeners(log);
+  }
+
+  public subscribe(listener: (log: TelemetryLog) => void): () => void {
+    this.eventListeners.push(listener);
+    return () => {
+      this.eventListeners = this.eventListeners.filter((l) => l !== listener);
+    };
+  }
+
+  private notifyListeners(log: TelemetryLog) {
+    for (const listener of this.eventListeners) {
+      try {
+        listener(log);
+      } catch (err) {
+        // Ignore detached client errors
+      }
+    }
+  }
+
+  public getRecentLogs(): TelemetryLog[] {
+    return [...this.telemetryLogs];
+  }
+
+  public start() {
+    if (this.isRunning) return;
+    this.isRunning = true;
+    this.addLog('Orchestrator', 'Autonomous Hunting Loop started (24/7 Active State).', 'INFO');
+
+    // Run immediate initial cycle
+    this.runFullCycle().catch(console.error);
+
+    // Schedule regular cycle every 60 seconds
+    this.timer = setInterval(() => {
+      this.runFullCycle().catch(console.error);
+    }, 60000);
+  }
+
+  public stop() {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    this.isRunning = false;
+    this.addLog('Orchestrator', 'Autonomous Hunting Loop paused.', 'WARN');
+  }
+
+  public isHunting(): boolean {
+    return this.isRunning;
+  }
+
+  public async runFullCycle(): Promise<{
+    discovery: any;
+    execution: any;
+    payout: any;
+  }> {
+    if (EmergencyStopManager.isEmergencyStopActive()) {
+      this.addLog('EmergencyStop', 'HUNTING HALTED: Emergency Stop is active.', 'ERROR');
+      return { discovery: null, execution: null, payout: null };
+    }
+
+    this.addLog('DiscoveryWorker', 'Scanning all 5 active opportunity source adapters...', 'INFO');
+    const discovery = await this.discoveryWorker.runDiscoveryCycle();
+    if (discovery.discoveredCount > 0) {
+      this.addLog(
+        'DiscoveryWorker',
+        `Discovered ${discovery.discoveredCount} candidates, verified ${discovery.verifiedCount} legitimate zero-cash opportunities.`,
+        'SUCCESS'
+      );
+    }
+
+    if (discovery.scamsRejectedCount > 0) {
+      this.addLog(
+        'AntiScamGuard',
+        `Intercepted and blocked ${discovery.scamsRejectedCount} advance-fee/scam traps.`,
+        'ALERT'
+      );
+    }
+
+    // Autonomous-First Execution: Execute all permitted READY opportunities (P0, P1, P2)
+    const db = getDb();
+    const settings = db.prepare('SELECT * FROM system_settings LIMIT 1').get() as any;
+    const isAutoExecutionActive = settings ? Boolean(settings.auto_execution_enabled) : true;
+
+    let executionResults: any[] = [];
+    if (isAutoExecutionActive) {
+      const readyOpps = db.prepare(`
+        SELECT id, title, reward_amount, priority_score, priority_tier, payout_method, payout_purpose_code
+        FROM opportunities
+        WHERE status = 'READY'
+          AND automation_status = 'AUTOMATION_ALLOWED'
+          AND cash_required = 0
+        ORDER BY priority_score DESC
+        LIMIT 5
+      `).all() as any[];
+
+      for (const opp of readyOpps) {
+        this.addLog(
+          'ExecutionWorker',
+          `[Autonomous-First] Auto-executing claim for: "${opp.title}" ($${opp.reward_amount}) [Rail: ${opp.payout_method}, Purpose: ${opp.payout_purpose_code || 'P0802'}]`,
+          'INFO'
+        );
+        const res = await this.executionWorker.executeClaim(opp.id);
+        executionResults.push(res);
+        if (res.success) {
+          this.addLog(
+            'ExecutionWorker',
+            `[Autonomous Capture] Successfully submitted claim for "${opp.title}". Receipt: ${res.receiptReference} (Status: PAYOUT_PENDING)`,
+            'SUCCESS'
+          );
+        } else {
+          this.addLog('ExecutionWorker', `Execution skipped/blocked: ${res.error}`, 'WARN');
+        }
+      }
+    }
+
+    // Payout reconciliation
+    const payout = await this.payoutWorker.runReconciliationCycle();
+    if (payout.reconciledCount > 0) {
+      this.addLog(
+        'PayoutWorker',
+        `Reconciled ${payout.reconciledCount} cleared payments! Net cash captured: +$${payout.totalClearedUsd}`,
+        'SUCCESS'
+      );
+    }
+
+    return { discovery, execution: executionResults, payout };
+  }
+}
+
+// Global singleton orchestrator
+declare global {
+  var __orchestrator: WorkerOrchestrator | undefined;
+}
+
+export function getOrchestrator(): WorkerOrchestrator {
+  if (!global.__orchestrator) {
+    global.__orchestrator = new WorkerOrchestrator();
+    // Auto-start hunting on server init
+    global.__orchestrator.start();
+  }
+  return global.__orchestrator;
+}

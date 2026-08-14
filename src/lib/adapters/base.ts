@@ -1,0 +1,72 @@
+/**
+ * Base Source Adapter Interface & Circuit Breaker
+ * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ */
+
+import { Opportunity, OpportunityCategory } from '@/types';
+
+export interface SourceCandidate {
+  rawTitle: string;
+  sourceUrl: string;
+  sourceDomain: string;
+  sourceType: string;
+  category: OpportunityCategory;
+  rawText: string;
+  claimedRewardAmount: number;
+  rewardCurrency: string;
+  estimatedTimeSeconds: number;
+  requiresCash: boolean;
+  cashAmountRequired?: number;
+  requiresPurchase: boolean;
+  requiresNegotiation: boolean;
+  payoutMethod: string;
+  deadline?: string | null;
+}
+
+export abstract class BaseSourceAdapter {
+  abstract readonly id: string;
+  abstract readonly name: string;
+  abstract readonly category: OpportunityCategory;
+  abstract readonly sourceDomain: string;
+  abstract readonly defaultRateLimitPerMinute: number;
+
+  protected consecutiveFailures = 0;
+  protected circuitOpen = false;
+  protected circuitResetAt: number = 0;
+
+  public isAvailable(): boolean {
+    if (this.circuitOpen) {
+      if (Date.now() > this.circuitResetAt) {
+        this.circuitOpen = false;
+        this.consecutiveFailures = 0;
+        return true;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  public recordSuccess(): void {
+    this.consecutiveFailures = 0;
+    this.circuitOpen = false;
+  }
+
+  public recordFailure(): void {
+    this.consecutiveFailures += 1;
+    if (this.consecutiveFailures >= 3) {
+      this.circuitOpen = true;
+      this.circuitResetAt = Date.now() + 30 * 60 * 1000; // 30 minutes circuit breaker
+    }
+  }
+
+  abstract discoverCandidates(): Promise<SourceCandidate[]>;
+  abstract executePermittedClaim(
+    opp: Opportunity,
+    mode: 'DRY_RUN' | 'LIVE'
+  ): Promise<{
+    success: boolean;
+    receiptReference?: string;
+    responsePayload?: string;
+    errorMessage?: string;
+  }>;
+}

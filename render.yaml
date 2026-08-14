@@ -1,0 +1,64 @@
+# ==============================================================================
+# RENDER INFRASTRUCTURE-AS-CODE BLUEPRINT
+# Project: Resilient Pasteur Autonomous Opportunity Hunter & Cash Capture Agent
+# Architecture: 24/7 Background Worker + Managed PostgreSQL + Managed Redis
+# ==============================================================================
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. 24/7 Autonomous Cash Capture Background Worker
+  # ----------------------------------------------------------------------------
+  - type: worker
+    name: pasteur-hunter-worker
+    runtime: node
+    plan: starter # Starter plan supports uninterrupted 24/7 execution
+    region: oregon
+    buildCommand: npm ci && npm run build
+    startCommand: npm run daemon
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: pasteur-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: pasteur-redis
+          property: connectionString
+      - key: INTERNAL_WORKER_SECRET
+        generateValue: true
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: AI_MODEL_NAME
+        value: gemini-2.0-flash
+      - key: PAYPAL_ENVIRONMENT
+        value: live
+      - key: LOG_LEVEL
+        value: info
+      # Secrets to provide manually in Render Dashboard:
+      # - GEMINI_API_KEY
+      # - PAYPAL_CLIENT_ID
+      # - PAYPAL_CLIENT_SECRET
+      # - GITHUB_TOKEN
+
+# ------------------------------------------------------------------------------
+# 2. Managed PostgreSQL Database (Shared State Store)
+# ------------------------------------------------------------------------------
+databases:
+  - name: pasteur-postgres
+    plan: starter # Starter plan with automated daily backups & persistent storage
+    region: oregon
+    databaseName: resilient_pasteur_db
+    user: pasteur_user
+
+# ------------------------------------------------------------------------------
+# 3. Managed Redis / Key Value (Distributed Job Queues)
+# ------------------------------------------------------------------------------
+keyvalues:
+  - name: pasteur-redis
+    plan: starter # Redis-compatible Key Value queue
+    region: oregon
+    maxmemoryPolicy: allkeys-lru

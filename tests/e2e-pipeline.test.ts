@@ -1,0 +1,41 @@
+import { describe, it, expect } from 'vitest';
+import { DiscoveryWorker } from '../src/lib/workers/discovery';
+import { ExecutionWorker } from '../src/lib/workers/execution';
+import { PayoutMonitorWorker } from '../src/lib/workers/payout-monitor';
+import { LedgerEngine } from '../src/lib/engine/ledger';
+import { getDb } from '../src/lib/db';
+
+describe('End-to-End Autonomous Opportunity Capture Pipeline', () => {
+  it('should run full lifecycle: Ingestion -> Verification -> Scoring -> Execution -> Reconciliation', async () => {
+    const db = getDb();
+    
+    // 1. Discovery Cycle
+    const discoveryWorker = new DiscoveryWorker();
+    const discoveryResult = await discoveryWorker.runDiscoveryCycle();
+
+    expect(discoveryResult.discoveredCount).toBeGreaterThanOrEqual(0);
+
+    // 2. Find a ready opportunity
+    const readyOpp = db.prepare(`
+      SELECT * FROM opportunities
+      WHERE status = 'READY' AND cash_required = 0
+      ORDER BY priority_score DESC
+      LIMIT 1
+    `).get() as any;
+
+    expect(readyOpp).toBeDefined();
+    expect(readyOpp.cash_required).toBe(0);
+
+    // 3. Execution (Dry-Run / Live)
+    const executionWorker = new ExecutionWorker();
+    const claimResult = await executionWorker.executeClaim(readyOpp.id, 'DRY_RUN');
+
+    expect(claimResult.success).toBe(true);
+    expect(claimResult.receiptReference).toBeDefined();
+
+    // 4. Verify Ledger Record
+    const ledger = LedgerEngine.getLedgerSummary();
+    expect(ledger).toBeDefined();
+    expect(ledger.totalEntriesCount).toBeGreaterThan(0);
+  });
+});

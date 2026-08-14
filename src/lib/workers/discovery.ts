@@ -1,0 +1,251 @@
+/**
+ * Autonomous Discovery Worker
+ * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ */
+
+import { getDb } from '../db';
+import { SettlementAdapter } from '../adapters/settlement';
+import { BountyAdapter } from '../adapters/bounty';
+import { RebateAdapter } from '../adapters/rebate';
+import { MicroTaskAdapter } from '../adapters/microtask';
+import { CompetitionAdapter } from '../adapters/competition';
+import { VerificationEngine } from '../engine/verification';
+import { EligibilityEngine } from '../engine/eligibility';
+import { ScoringEngine } from '../engine/scoring';
+import { LiveSecurityBountyAdapter, LiveSettlementPublicAdapter } from '../adapters/live-sources';
+import { PurposeCodeEngine } from '../engine/purpose-code';
+import { OwnerProfile, Opportunity, PriorityTier, UrgencyLevel, PayoutMethodType } from '@/types';
+import { randomUUID } from 'crypto';
+
+export class DiscoveryWorker {
+  private adapters = [
+    new SettlementAdapter(),
+    new BountyAdapter(),
+    new LiveSecurityBountyAdapter(),
+    new LiveSettlementPublicAdapter(),
+    new RebateAdapter(),
+    new MicroTaskAdapter(),
+    new CompetitionAdapter(),
+  ];
+
+  public async runDiscoveryCycle(): Promise<{
+    discoveredCount: number;
+    verifiedCount: number;
+    eligibleCount: number;
+    scamsRejectedCount: number;
+  }> {
+    const db = getDb();
+    const now = new Date().toISOString();
+
+    // 1. Fetch Owner Profile
+    const ownerRow = db.prepare('SELECT * FROM owner_profile LIMIT 1').get() as any;
+    if (!ownerRow) {
+      console.warn('[DiscoveryWorker] No owner profile configured. Aborting discovery.');
+      return { discoveredCount: 0, verifiedCount: 0, eligibleCount: 0, scamsRejectedCount: 0 };
+    }
+
+    const owner: OwnerProfile = {
+      id: ownerRow.id,
+      fullName: ownerRow.full_name,
+      email: ownerRow.email,
+      country: ownerRow.country,
+      region: ownerRow.region,
+      jurisdictions: JSON.parse(ownerRow.jurisdictions || '["GLOBAL"]'),
+      languages: JSON.parse(ownerRow.languages || '["English"]'),
+      paypalEmail: ownerRow.paypal_email,
+      paypalKycVerified: Boolean(ownerRow.paypal_kyc_verified),
+      bankAccountConfigured: Boolean(ownerRow.bank_account_configured),
+      bankRoutingDetailsMasked: ownerRow.bank_routing_details_masked,
+      taxPanProvided: Boolean(ownerRow.tax_pan_provided),
+      purposeCode: ownerRow.purpose_code,
+      verifiedPlatforms: JSON.parse(ownerRow.verified_platforms || '[]'),
+      createdAt: ownerRow.created_at,
+      updatedAt: ownerRow.updated_at,
+    };
+
+    let discoveredCount = 0;
+    let verifiedCount = 0;
+    let eligibleCount = 0;
+    let scamsRejectedCount = 0;
+
+    for (const adapter of this.adapters) {
+      if (!adapter.isAvailable()) {
+        console.warn(`[DiscoveryWorker] Adapter ${adapter.name} circuit is OPEN. Skipping.`);
+        continue;
+      }
+
+      try {
+        const candidates = await adapter.discoverCandidates();
+        discoveredCount += candidates.length;
+
+        for (const candidate of candidates) {
+          // Check if already exists by source URL
+          const existing = db.prepare('SELECT id FROM opportunities WHERE source_url = ?').get(candidate.sourceUrl) as { id: string } | undefined;
+          if (existing) {
+            continue; // Deduplicated
+          }
+
+          // 2. Multi-Tier Verification
+          const verification = VerificationEngine.verifyOpportunity(
+            {
+              title: candidate.rawTitle,
+              sourceUrl: candidate.sourceUrl,
+              sourceDomain: candidate.sourceDomain,
+              sourceType: candidate.sourceType,
+              category: candidate.category,
+              rewardAmount: candidate.claimedRewardAmount,
+              rewardCurrency: candidate.rewardCurrency,
+              cashRequired: candidate.cashAmountRequired ?? 0,
+              purchaseRequired: candidate.requiresPurchase,
+              negotiationRequired: candidate.requiresNegotiation,
+              payoutMethod: candidate.payoutMethod as PayoutMethodType,
+            },
+            candidate.rawText
+          );
+
+          const oppId = `opp-${randomUUID().slice(0, 8)}`;
+
+          if (!verification.verified) {
+            // Rejected / Scam suspected
+            scamsRejectedCount += 1;
+            db.prepare(`
+              INSERT INTO opportunities (
+                id, title, category, source_url, source_domain, source_type, description,
+                reward_amount, reward_currency, net_usd_equivalent, estimated_time_seconds,
+                cash_required, negotiation_required, purchase_required, eligibility_status,
+                automation_status, payout_method, deadline, urgency, legitimacy_score,
+                eligibility_score, payout_certainty, risk_score, expected_net_value,
+                money_per_minute, priority_score, priority_tier, status, status_reason,
+                first_seen_at, last_verified_at, expires_at, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'INELIGIBLE', 'AUTOMATION_PROHIBITED', ?, ?, 'NORMAL', 0, 0, 0, 100, 0, 0, 0, 'P5', 'SCAM_SUSPECTED', ?, ?, ?, ?, ?, ?)
+            `).run(
+              oppId, candidate.rawTitle, candidate.category, candidate.sourceUrl, candidate.sourceDomain,
+              candidate.sourceType, candidate.rawText.slice(0, 300), candidate.claimedRewardAmount,
+              candidate.rewardCurrency, 0, candidate.estimatedTimeSeconds,
+              candidate.cashAmountRequired || 1, 0, 1, candidate.payoutMethod,
+              candidate.deadline || null, verification.reason, now, now, candidate.deadline || null, now, now
+            );
+
+            // Audit log
+            db.prepare(`
+              INSERT INTO audit_logs (
+                id, timestamp, worker_name, action, target_id, actor, policy_check_result, reason, metadata
+              ) VALUES (?, ?, 'DiscoveryWorker', 'VERIFICATION_REJECTED', ?, 'AUTONOMOUS_AGENT', 'BLOCKED', ?, ?)
+            `).run(`audit-${randomUUID().slice(0, 8)}`, now, oppId, verification.reason, JSON.stringify({}));
+            continue;
+          }
+
+          verifiedCount += 1;
+
+          // 3. Eligibility Check
+          const eligibility = EligibilityEngine.evaluateEligibility(owner, {
+            jurisdictions: ['GLOBAL', 'IN', 'US'],
+            requiresPaypalKyc: candidate.payoutMethod === 'PAYPAL',
+            requiresBankAccount: candidate.payoutMethod === 'BANK_TRANSFER',
+          });
+
+          if (eligibility.status === 'ELIGIBLE') {
+            eligibleCount += 1;
+          }
+
+          // 4. Scoring Engine
+          const urgency: UrgencyLevel = candidate.deadline ? 'EXPIRING_SOON' : 'NORMAL';
+          const score = ScoringEngine.calculateOpportunityScore({
+            rewardAmount: candidate.claimedRewardAmount,
+            rewardCurrency: candidate.rewardCurrency,
+            estimatedTimeSeconds: candidate.estimatedTimeSeconds,
+            legitimacyScore: verification.legitimacyScore,
+            eligibilityScore: eligibility.score,
+            payoutCertainty: verification.payoutCertainty,
+            riskScore: verification.riskScore,
+            urgency,
+            cashRequired: 0,
+          });
+
+          // Determine Opportunity State
+          let status = 'READY';
+          let humanActionReason: string | null = null;
+          let humanActionInstructions: string | null = null;
+
+          if (verification.extractedTerms.requiresHumanIntervention) {
+            status = 'HUMAN_REQUIRED';
+            humanActionReason = `${verification.extractedTerms.humanActionType || 'Identity Verification'} Required`;
+            humanActionInstructions = 'Please complete the required verification step directly in the dashboard to proceed.';
+          } else if (eligibility.status === 'INELIGIBLE') {
+            status = 'INELIGIBLE';
+          }
+
+          // Resolve Dynamic Purpose Code
+          const purposeClassification = PurposeCodeEngine.resolvePurposeCode(
+            candidate.category,
+            candidate.rawTitle,
+            candidate.rawText
+          );
+
+          // Insert Opportunity
+          db.prepare(`
+            INSERT INTO opportunities (
+              id, title, category, source_url, source_domain, source_type, description,
+              reward_amount, reward_currency, net_usd_equivalent, estimated_time_seconds,
+              cash_required, negotiation_required, purchase_required, eligibility_status,
+              automation_status, payout_method, payout_purpose_code, deadline, urgency, legitimacy_score,
+              eligibility_score, payout_certainty, risk_score, expected_net_value,
+              money_per_minute, priority_score, priority_tier, status, status_reason,
+              human_action_required_reason, human_action_instructions,
+              first_seen_at, last_verified_at, expires_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            oppId, candidate.rawTitle, candidate.category, candidate.sourceUrl, candidate.sourceDomain,
+            candidate.sourceType, candidate.rawText.trim().slice(0, 400), candidate.claimedRewardAmount,
+            candidate.rewardCurrency, score.calculationBreakdown.grossRewardUsd, candidate.estimatedTimeSeconds,
+            0, 0, 0, eligibility.status,
+            verification.extractedTerms.automationAllowed ? 'AUTOMATION_ALLOWED' : 'AUTOMATION_PROHIBITED',
+            candidate.payoutMethod, purposeClassification.purposeCode, candidate.deadline || null, urgency,
+            score.legitimacyScore, score.eligibilityScore, score.payoutCertainty, score.riskScore,
+            score.expectedNetValue, score.moneyPerMinute, score.priorityScore, score.priorityTier,
+            status, verification.reason, humanActionReason, humanActionInstructions,
+            now, now, candidate.deadline || null, now, now
+          );
+
+          // Save Evidence
+          db.prepare(`
+            INSERT INTO opportunity_evidence (
+              id, opportunity_id, source_url, terms_snapshot_text, reward_proof_text,
+              eligibility_citations, automation_permission_citations, sha256_hash, captured_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            `evid-${randomUUID().slice(0, 8)}`,
+            oppId,
+            candidate.sourceUrl,
+            verification.evidence.termsSnapshotText,
+            verification.evidence.rewardProofText,
+            JSON.stringify(verification.evidence.eligibilityCitations),
+            JSON.stringify(verification.evidence.automationPermissionCitations),
+            verification.evidence.sha256Hash,
+            now
+          );
+
+          // Audit Log
+          db.prepare(`
+            INSERT INTO audit_logs (
+              id, timestamp, worker_name, action, target_id, actor, policy_check_result, reason, metadata
+            ) VALUES (?, ?, 'DiscoveryWorker', 'OPPORTUNITY_INGESTED', ?, 'AUTONOMOUS_AGENT', 'PASS', ?, ?)
+          `).run(
+            `audit-${randomUUID().slice(0, 8)}`,
+            now,
+            oppId,
+            `Scored ${score.priorityScore}/100 (${score.priorityTier}), $/min: $${score.moneyPerMinute}/min`,
+            JSON.stringify({ score })
+          );
+        }
+
+        adapter.recordSuccess();
+      } catch (err: any) {
+        console.error(`[DiscoveryWorker] Error polling adapter ${adapter.name}:`, err);
+        adapter.recordFailure();
+      }
+    }
+
+    return { discoveredCount, verifiedCount, eligibleCount, scamsRejectedCount };
+  }
+}
