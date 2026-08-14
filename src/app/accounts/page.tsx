@@ -162,15 +162,15 @@ export default function AccountsPage() {
             </div>
 
             <div>
-              <label className="block text-slate-400 mb-1">Linked Indian Bank (Auto-Sweep)</label>
+              <label className="block text-slate-400 mb-1">Linked Bank (PayPal Auto-Sweep)</label>
               <input
                 type="text"
                 disabled
-                value={owner.bankRoutingDetailsMasked || 'HDFC Bank ****4892'}
+                value={owner.bankRoutingDetailsMasked || 'Managed directly inside your PayPal account'}
                 className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-slate-400 cursor-not-allowed"
               />
               <span className="text-[10px] text-slate-500 mt-1 block">
-                Destination locked for security. Cannot be modified autonomously.
+                Payouts are received by PayPal and auto-swept to your linked bank account automatically.
               </span>
             </div>
 
