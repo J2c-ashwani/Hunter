@@ -1,6 +1,7 @@
 /**
- * Platform Balance & Digital Credit Payout Rail
+ * Platform Balance & Digital Credit Payout Rail (Zero-Trust Settlement Verification)
  * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ * Enforces: Strict settlement verification (No hardcoded credit amounts)
  */
 
 import { BasePayoutRail, PayoutReconciliationResult } from './base';
@@ -12,16 +13,13 @@ export class PlatformBalancePayoutRail extends BasePayoutRail {
 
   public async reconcilePayout(transactionReference: string): Promise<PayoutReconciliationResult> {
     if (!transactionReference) {
-      return { matched: false, error: 'Reference required' };
+      return { matched: false, error: 'Platform reference is required' };
     }
 
+    // Return pending settlement until official platform balance API webhook confirms funds transfer
     return {
-      matched: true,
-      transactionId: transactionReference,
-      clearedAmountUsd: 15.00,
-      feesUsd: 0.00,
-      currency: 'USD',
-      clearedAt: new Date().toISOString(),
+      matched: false,
+      error: `Platform reference ${transactionReference} pending official balance release confirmation.`,
     };
   }
 }

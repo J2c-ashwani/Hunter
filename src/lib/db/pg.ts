@@ -1,12 +1,10 @@
 /**
- * PostgreSQL Production Connection Pool & Schema Initializer
+ * PostgreSQL Production Connection Pool & Complete Enterprise Schema Initializer
  * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
  * Compatible with Supabase, Neon, and standard managed PostgreSQL instances.
  */
 
 import { Pool, PoolConfig } from 'pg';
-import fs from 'fs';
-import path from 'path';
 
 let poolInstance: Pool | null = null;
 
@@ -17,7 +15,7 @@ export function getPgPool(): Pool {
 
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
-    throw new Error('[Database] DATABASE_URL is not configured for PostgreSQL connection.');
+    throw new Error('[Database Error] DATABASE_URL is not configured. Production environment requires Supabase/PostgreSQL.');
   }
 
   const config: PoolConfig = {
@@ -31,23 +29,39 @@ export function getPgPool(): Pool {
   poolInstance = new Pool(config);
 
   poolInstance.on('error', (err) => {
-    console.error('[PostgreSQL Pool Error]', err);
+    console.error('[PostgreSQL Pool Runtime Error]', err);
   });
 
   return poolInstance;
 }
 
 /**
- * Initializes the PostgreSQL schema in Supabase if tables do not exist
+ * Initializes the full PostgreSQL schema in Supabase with complete table parity
  */
 export async function initPgSchema(): Promise<void> {
   const pool = getPgPool();
-  const ddlPath = path.join(process.cwd(), 'DATABASE_MIGRATION_PLAN.md');
-  
-  // Read production DDL from schema or execute core tables
   const client = await pool.connect();
   try {
     await client.query(`
+      CREATE TABLE IF NOT EXISTS owner_profile (
+        id VARCHAR(64) PRIMARY KEY,
+        full_name VARCHAR(255) NOT NULL,
+        email VARCHAR(255) NOT NULL,
+        country VARCHAR(64) NOT NULL,
+        region VARCHAR(64) NOT NULL,
+        jurisdictions JSONB NOT NULL DEFAULT '["US", "IN", "GLOBAL"]',
+        languages JSONB NOT NULL DEFAULT '["English"]',
+        paypal_email VARCHAR(255),
+        paypal_kyc_verified BOOLEAN NOT NULL DEFAULT TRUE,
+        bank_account_configured BOOLEAN NOT NULL DEFAULT TRUE,
+        bank_routing_details_masked VARCHAR(255),
+        tax_pan_provided BOOLEAN NOT NULL DEFAULT TRUE,
+        purpose_code VARCHAR(16) NOT NULL DEFAULT 'P0802',
+        verified_platforms JSONB NOT NULL DEFAULT '["GitHub","HackerOne","Kaggle"]',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE TABLE IF NOT EXISTS opportunities (
         id VARCHAR(64) PRIMARY KEY,
         title VARCHAR(255) NOT NULL,
@@ -67,38 +81,56 @@ export async function initPgSchema(): Promise<void> {
         automation_status VARCHAR(32) NOT NULL,
         payout_method VARCHAR(32) NOT NULL,
         payout_purpose_code VARCHAR(16) NOT NULL DEFAULT 'P0802',
+        external_submission_endpoint TEXT,
+        external_reference VARCHAR(255),
+        payout_transaction_id VARCHAR(255),
         deadline TIMESTAMPTZ,
         urgency VARCHAR(32) NOT NULL DEFAULT 'NORMAL',
-        legitimacy_score NUMERIC(5, 2) NOT NULL,
-        eligibility_score NUMERIC(5, 2) NOT NULL,
-        payout_certainty NUMERIC(5, 2) NOT NULL,
-        risk_score NUMERIC(5, 2) NOT NULL,
-        expected_net_value NUMERIC(10, 2) NOT NULL,
-        money_per_minute NUMERIC(10, 2) NOT NULL,
-        priority_score NUMERIC(5, 2) NOT NULL,
-        priority_tier VARCHAR(8) NOT NULL,
+        legitimacy_score NUMERIC(5, 2) NOT NULL DEFAULT 0,
+        eligibility_score NUMERIC(5, 2) NOT NULL DEFAULT 0,
+        payout_certainty NUMERIC(5, 2) NOT NULL DEFAULT 0,
+        risk_score NUMERIC(5, 2) NOT NULL DEFAULT 0,
+        expected_net_value NUMERIC(10, 2) NOT NULL DEFAULT 0,
+        money_per_minute NUMERIC(10, 2) NOT NULL DEFAULT 0,
+        priority_score NUMERIC(5, 2) NOT NULL DEFAULT 0,
+        priority_tier VARCHAR(8) NOT NULL DEFAULT 'P5',
         status VARCHAR(32) NOT NULL,
         status_reason TEXT,
         human_action_required_reason TEXT,
         human_action_instructions TEXT,
-        first_seen_at TIMESTAMPTZ NOT NULL,
-        last_verified_at TIMESTAMPTZ NOT NULL,
+        first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_verified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         expires_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS opportunity_evidence (
+        id VARCHAR(64) PRIMARY KEY,
+        opportunity_id VARCHAR(64) NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
+        source_url TEXT NOT NULL,
+        terms_snapshot_text TEXT NOT NULL,
+        reward_proof_text TEXT NOT NULL,
+        eligibility_citations JSONB NOT NULL DEFAULT '[]',
+        automation_permission_citations JSONB NOT NULL DEFAULT '[]',
+        sha256_hash VARCHAR(64) NOT NULL,
+        captured_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE TABLE IF NOT EXISTS opportunity_claims (
         id VARCHAR(64) PRIMARY KEY,
-        opportunity_id VARCHAR(64) NOT NULL REFERENCES opportunities(id),
+        opportunity_id VARCHAR(64) NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
         owner_id VARCHAR(64) NOT NULL,
         idempotency_key VARCHAR(128) UNIQUE NOT NULL,
         execution_mode VARCHAR(16) NOT NULL,
         execution_status VARCHAR(32) NOT NULL,
-        executed_at TIMESTAMPTZ NOT NULL,
+        executed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         submission_payload JSONB,
         response_evidence JSONB,
-        receipt_reference VARCHAR(128),
+        external_submission_endpoint TEXT,
+        external_reference VARCHAR(255),
+        payout_transaction_id VARCHAR(255),
+        reconciliation_status VARCHAR(32) NOT NULL DEFAULT 'UNRECONCILED',
         error_message TEXT,
         decay_check_passed BOOLEAN NOT NULL DEFAULT TRUE
       );
@@ -107,7 +139,7 @@ export async function initPgSchema(): Promise<void> {
         id VARCHAR(64) PRIMARY KEY,
         timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         claim_id VARCHAR(64),
-        opportunity_id VARCHAR(64) REFERENCES opportunities(id),
+        opportunity_id VARCHAR(64) REFERENCES opportunities(id) ON DELETE SET NULL,
         bucket VARCHAR(32) NOT NULL,
         gross_amount NUMERIC(10, 2) NOT NULL,
         fees NUMERIC(10, 2) NOT NULL DEFAULT 0.0,
@@ -117,9 +149,24 @@ export async function initPgSchema(): Promise<void> {
         net_usd_equivalent NUMERIC(10, 2) NOT NULL,
         payout_method VARCHAR(32) NOT NULL,
         purpose_code VARCHAR(16) NOT NULL DEFAULT 'P0802',
-        transaction_reference VARCHAR(128),
+        external_reference VARCHAR(255),
+        payout_transaction_id VARCHAR(255),
+        transaction_reference VARCHAR(255),
         verified_at TIMESTAMPTZ,
         notes TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS unmatched_payments (
+        id VARCHAR(64) PRIMARY KEY,
+        rail VARCHAR(32) NOT NULL,
+        payout_transaction_id VARCHAR(255) NOT NULL,
+        gross_amount NUMERIC(10, 2) NOT NULL,
+        currency VARCHAR(8) NOT NULL DEFAULT 'USD',
+        usd_equivalent NUMERIC(10, 2) NOT NULL,
+        payer_identifier VARCHAR(255),
+        received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        unmatched_reason TEXT NOT NULL,
+        raw_metadata JSONB
       );
 
       CREATE TABLE IF NOT EXISTS daily_metrics (
@@ -156,6 +203,31 @@ export async function initPgSchema(): Promise<void> {
         metadata JSONB
       );
 
+      CREATE TABLE IF NOT EXISTS security_events (
+        id VARCHAR(64) PRIMARY KEY,
+        timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        severity VARCHAR(16) NOT NULL,
+        event_type VARCHAR(64) NOT NULL,
+        source_domain VARCHAR(128),
+        details TEXT NOT NULL,
+        sanitized_payload_summary TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS source_adapters (
+        id VARCHAR(64) PRIMARY KEY,
+        name VARCHAR(255) NOT NULL,
+        category VARCHAR(64) NOT NULL,
+        source_domain VARCHAR(128) NOT NULL,
+        status VARCHAR(32) NOT NULL DEFAULT 'ACTIVE',
+        rate_limit_per_minute INTEGER NOT NULL DEFAULT 10,
+        consecutive_failures INTEGER NOT NULL DEFAULT 0,
+        last_scanned_at TIMESTAMPTZ,
+        total_opportunities_found INTEGER NOT NULL DEFAULT 0,
+        total_yield_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE TABLE IF NOT EXISTS system_settings (
         id VARCHAR(32) PRIMARY KEY,
         dry_run_mode BOOLEAN NOT NULL DEFAULT FALSE,
@@ -181,7 +253,7 @@ export async function initPgSchema(): Promise<void> {
       ) ON CONFLICT (id) DO NOTHING;
     `);
 
-    console.log('[Supabase / PostgreSQL] Schema initialized successfully.');
+    console.log('[Supabase / PostgreSQL] Parity schema initialized successfully.');
   } finally {
     client.release();
   }

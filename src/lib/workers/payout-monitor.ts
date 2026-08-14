@@ -2,6 +2,7 @@
  * Multi-Rail Payout Monitor & Strict Reconciliation Worker
  * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
  * Enforces: Multi-factor matching, PAYMENT_UNMATCHED isolation, and reporting delay tolerance
+ * (Zero fake transaction IDs or artificial revenue inflation)
  */
 
 import { getDb } from '../db';
@@ -58,11 +59,12 @@ export class PayoutMonitorWorker {
           break;
       }
 
-      if (result.matched) {
+      // STRICT ZERO-TRUST GUARD: Only proceed if rail confirmed match AND returned an authentic rail transaction ID
+      if (result.matched && result.transactionId) {
         const clearedAmount = result.clearedAmountUsd || opp.reward_amount;
         const fees = result.feesUsd || 0.0;
         const netUsd = Number((clearedAmount - fees).toFixed(2));
-        const txId = result.transactionId || `TX-${Date.now()}`;
+        const txId = result.transactionId; // Authentic rail transaction ID only
 
         // 1. Update Claim with Verified Payout Rail Transaction ID
         db.prepare(`

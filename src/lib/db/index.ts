@@ -55,46 +55,32 @@ function initSchema(db: Database.Database) {
     const schemaSql = fs.readFileSync(schemaPath, 'utf8');
     db.exec(schemaSql);
 
-    // Dynamic column migrations for backward compatibility
-    try {
-      db.exec("ALTER TABLE opportunities ADD COLUMN payout_purpose_code TEXT NOT NULL DEFAULT 'P0802'");
-      db.exec("ALTER TABLE opportunities ADD COLUMN external_submission_endpoint TEXT");
-      db.exec("ALTER TABLE opportunities ADD COLUMN external_reference TEXT");
-      db.exec("ALTER TABLE opportunities ADD COLUMN payout_transaction_id TEXT");
-    } catch (e) {
-      // Column already exists
-    }
+    // Dynamic isolated column migrations (Individual try/catch per statement)
+    const migrations = [
+      "ALTER TABLE opportunities ADD COLUMN payout_purpose_code TEXT NOT NULL DEFAULT 'P0802'",
+      "ALTER TABLE opportunities ADD COLUMN external_submission_endpoint TEXT",
+      "ALTER TABLE opportunities ADD COLUMN external_reference TEXT",
+      "ALTER TABLE opportunities ADD COLUMN payout_transaction_id TEXT",
+      "ALTER TABLE daily_metrics ADD COLUMN autonomous_completed_count INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE daily_metrics ADD COLUMN autonomous_completion_rate REAL NOT NULL DEFAULT 0.0",
+      "ALTER TABLE daily_metrics ADD COLUMN paypal_cleared_usd REAL NOT NULL DEFAULT 0.0",
+      "ALTER TABLE daily_metrics ADD COLUMN bank_cleared_usd REAL NOT NULL DEFAULT 0.0",
+      "ALTER TABLE daily_metrics ADD COLUMN platform_cleared_usd REAL NOT NULL DEFAULT 0.0",
+      "ALTER TABLE system_settings ADD COLUMN auto_execution_enabled INTEGER NOT NULL DEFAULT 1",
+      "ALTER TABLE opportunity_claims ADD COLUMN external_submission_endpoint TEXT",
+      "ALTER TABLE opportunity_claims ADD COLUMN external_reference TEXT",
+      "ALTER TABLE opportunity_claims ADD COLUMN payout_transaction_id TEXT",
+      "ALTER TABLE opportunity_claims ADD COLUMN reconciliation_status TEXT NOT NULL DEFAULT 'UNRECONCILED'",
+      "ALTER TABLE financial_ledger ADD COLUMN external_reference TEXT",
+      "ALTER TABLE financial_ledger ADD COLUMN payout_transaction_id TEXT",
+    ];
 
-    try {
-      db.exec("ALTER TABLE daily_metrics ADD COLUMN autonomous_completed_count INTEGER NOT NULL DEFAULT 0");
-      db.exec("ALTER TABLE daily_metrics ADD COLUMN autonomous_completion_rate REAL NOT NULL DEFAULT 0.0");
-      db.exec("ALTER TABLE daily_metrics ADD COLUMN paypal_cleared_usd REAL NOT NULL DEFAULT 0.0");
-      db.exec("ALTER TABLE daily_metrics ADD COLUMN bank_cleared_usd REAL NOT NULL DEFAULT 0.0");
-      db.exec("ALTER TABLE daily_metrics ADD COLUMN platform_cleared_usd REAL NOT NULL DEFAULT 0.0");
-    } catch (e) {
-      // Column already exists
-    }
-
-    try {
-      db.exec("ALTER TABLE system_settings ADD COLUMN auto_execution_enabled INTEGER NOT NULL DEFAULT 1");
-    } catch (e) {
-      // Column already exists
-    }
-
-    try {
-      db.exec("ALTER TABLE opportunity_claims ADD COLUMN external_submission_endpoint TEXT");
-      db.exec("ALTER TABLE opportunity_claims ADD COLUMN external_reference TEXT");
-      db.exec("ALTER TABLE opportunity_claims ADD COLUMN payout_transaction_id TEXT");
-      db.exec("ALTER TABLE opportunity_claims ADD COLUMN reconciliation_status TEXT NOT NULL DEFAULT 'UNRECONCILED'");
-    } catch (e) {
-      // Columns already exist
-    }
-
-    try {
-      db.exec("ALTER TABLE financial_ledger ADD COLUMN external_reference TEXT");
-      db.exec("ALTER TABLE financial_ledger ADD COLUMN payout_transaction_id TEXT");
-    } catch (e) {
-      // Columns already exist
+    for (const sql of migrations) {
+      try {
+        db.exec(sql);
+      } catch (e) {
+        // Ignore duplicate column name error
+      }
     }
   }
 }

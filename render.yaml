@@ -24,7 +24,7 @@ services:
       - key: AI_MODEL_NAME
         value: gemini-2.0-flash
       - key: PAYPAL_ENVIRONMENT
-        value: sandbox
+        value: live
       - key: LOG_LEVEL
         value: info
       # Inject in Render Worker Dashboard:

@@ -1,17 +1,23 @@
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
+import { validateApiAuth } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const auth = validateApiAuth(req);
+  if (!auth.authenticated) {
+    return NextResponse.json({ error: auth.error || 'Unauthorized' }, { status: 401 });
+  }
+
   const db = getDb();
   const owner = db.prepare('SELECT * FROM owner_profile LIMIT 1').get() as any;
 
   if (!owner) {
-    return Response.json({ error: 'Owner profile not initialized' }, { status: 404 });
+    return NextResponse.json({ error: 'Owner profile not initialized' }, { status: 404 });
   }
 
-  return Response.json({
+  return NextResponse.json({
     owner: {
       id: owner.id,
       fullName: owner.full_name,
@@ -34,6 +40,11 @@ export async function GET() {
 }
 
 export async function PUT(req: NextRequest) {
+  const auth = validateApiAuth(req);
+  if (!auth.authenticated) {
+    return NextResponse.json({ error: auth.error || 'Unauthorized' }, { status: 401 });
+  }
+
   const body = await req.json();
   const db = getDb();
   const now = new Date().toISOString();
@@ -55,5 +66,5 @@ export async function PUT(req: NextRequest) {
     now
   );
 
-  return Response.json({ success: true, message: 'Owner profile updated successfully.' });
+  return NextResponse.json({ success: true, message: 'Owner profile updated successfully.' });
 }

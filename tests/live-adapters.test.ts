@@ -16,7 +16,7 @@ describe('Live Internet Source Adapters', () => {
           description: 'Predetermined developer bounty $65 for verified security patch. $0 cost.',
         },
       ]),
-      headers: {},
+      headers: new Headers(),
     });
 
     const adapter = new LiveSecurityBountyAdapter();
@@ -36,7 +36,7 @@ describe('Live Internet Source Adapters', () => {
       ok: true,
       status: 200,
       text: 'Official FTC Consumer Restitution Distribution Program. Eligible claimants receive $42.00 award with $0 filing fee. This program applies to verified digital service consumers who were subject to unauthorized billing. No purchase or subscription is required to submit a claim.',
-      headers: {},
+      headers: new Headers(),
     });
 
     const adapter = new LiveSettlementPublicAdapter();
@@ -64,6 +64,6 @@ describe('Live Internet Source Adapters', () => {
     );
 
     expect(result.success).toBe(true);
-    expect(result.receiptReference).toContain('DRYRUN-BOUNTY');
+    expect(result.externalReference).toContain('DRYRUN-BOUNTY');
   });
 });

@@ -1,5 +1,6 @@
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
+import { validateApiAuth } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,10 +9,10 @@ export async function GET() {
   const settings = db.prepare('SELECT * FROM system_settings WHERE id = ?').get('settings-global') as any;
 
   if (!settings) {
-    return Response.json({ error: 'Settings not found' }, { status: 404 });
+    return NextResponse.json({ error: 'Settings not found' }, { status: 404 });
   }
 
-  return Response.json({
+  return NextResponse.json({
     settings: {
       id: settings.id,
       dryRunMode: Boolean(settings.dry_run_mode),
@@ -29,6 +30,11 @@ export async function GET() {
 }
 
 export async function PUT(req: NextRequest) {
+  const auth = validateApiAuth(req);
+  if (!auth.authenticated) {
+    return NextResponse.json({ error: auth.error || 'Unauthorized to modify system settings.' }, { status: 401 });
+  }
+
   const body = await req.json();
   const db = getDb();
   const now = new Date().toISOString();
@@ -57,5 +63,5 @@ export async function PUT(req: NextRequest) {
     now
   );
 
-  return Response.json({ success: true, message: 'Settings updated successfully.' });
+  return NextResponse.json({ success: true, message: 'Settings updated successfully.' });
 }
