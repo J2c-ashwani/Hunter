@@ -89,6 +89,8 @@ class WorkerOrchestrator {
     this.addLog('Orchestrator', 'Autonomous Hunting Loop paused.', 'WARN');
   }
 
+  private isCycleRunning = false;
+
   public isHunting(): boolean {
     return this.isRunning;
   }
@@ -98,12 +100,18 @@ class WorkerOrchestrator {
     execution: any;
     payout: any;
   }> {
-    // Load system settings for phase gating
-    const db = getDb();
-    const settings = await db.queryOne('SELECT research_enabled, execution_emergency_stop, auto_execution_enabled FROM system_settings LIMIT 1') as any;
-    const executionHalted = Boolean(settings?.execution_emergency_stop);
-    const researchEnabled = settings?.research_enabled !== false; // default true
-    const isAutoExecutionActive = Boolean(settings?.auto_execution_enabled);
+    if (this.isCycleRunning) {
+      return { discovery: null, execution: null, payout: null };
+    }
+    this.isCycleRunning = true;
+
+    try {
+      // Load system settings for phase gating
+      const db = getDb();
+      const settings = await db.queryOne('SELECT research_enabled, execution_emergency_stop, auto_execution_enabled FROM system_settings LIMIT 1') as any;
+      const executionHalted = Boolean(settings?.execution_emergency_stop);
+      const researchEnabled = settings?.research_enabled !== false; // default true
+      const isAutoExecutionActive = Boolean(settings?.auto_execution_enabled);
 
     // Phase 1: DISCOVERY — runs even when execution emergency stop is active
     let discovery = { discoveredCount: 0, verifiedCount: 0, eligibleCount: 0, scamsRejectedCount: 0 };
@@ -210,7 +218,10 @@ class WorkerOrchestrator {
       // Ignore
     }
 
-    return { discovery, execution: executionResults, payout };
+      return { discovery, execution: executionResults, payout };
+    } finally {
+      this.isCycleRunning = false;
+    }
   }
 }
 

@@ -9,6 +9,7 @@ import { BountyAdapter } from '../adapters/bounty';
 import { RebateAdapter } from '../adapters/rebate';
 import { MicroTaskAdapter } from '../adapters/microtask';
 import { CompetitionAdapter } from '../adapters/competition';
+import { LiveSecurityBountyAdapter, LiveSettlementPublicAdapter } from '../adapters/live-sources';
 import { VerificationEngine } from '../engine/verification';
 import { EligibilityEngine } from '../engine/eligibility';
 import { ScoringEngine } from '../engine/scoring';
@@ -23,6 +24,8 @@ export class DiscoveryWorker {
     new RebateAdapter(),
     new MicroTaskAdapter(),
     new CompetitionAdapter(),
+    new LiveSecurityBountyAdapter(),
+    new LiveSettlementPublicAdapter(),
   ];
 
   public async runDiscoveryCycle(): Promise<{
@@ -41,21 +44,35 @@ export class DiscoveryWorker {
       return { discoveredCount: 0, verifiedCount: 0, eligibleCount: 0, scamsRejectedCount: 0 };
     }
 
+    function safeArray(val: any, fallback: string[]): string[] {
+      if (!val) return fallback;
+      if (Array.isArray(val)) return val;
+      if (typeof val === 'string') {
+        try {
+          const parsed = JSON.parse(val);
+          if (Array.isArray(parsed)) return parsed;
+        } catch {
+          return val.split(',').map((s: string) => s.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+        }
+      }
+      return fallback;
+    }
+
     const owner: OwnerProfile = {
       id: ownerRow.id,
       fullName: ownerRow.full_name,
       email: ownerRow.email,
       country: ownerRow.country,
       region: ownerRow.region,
-      jurisdictions: JSON.parse(ownerRow.jurisdictions || '["GLOBAL"]'),
-      languages: JSON.parse(ownerRow.languages || '["English"]'),
+      jurisdictions: safeArray(ownerRow.jurisdictions, ['GLOBAL']),
+      languages: safeArray(ownerRow.languages, ['English']),
       paypalEmail: ownerRow.paypal_email,
       paypalKycVerified: Boolean(ownerRow.paypal_kyc_verified),
       bankAccountConfigured: Boolean(ownerRow.bank_account_configured),
       bankRoutingDetailsMasked: ownerRow.bank_routing_details_masked,
       taxPanProvided: Boolean(ownerRow.tax_pan_provided),
       purposeCode: ownerRow.purpose_code,
-      verifiedPlatforms: JSON.parse(ownerRow.verified_platforms || '[]'),
+      verifiedPlatforms: safeArray(ownerRow.verified_platforms, []),
       createdAt: ownerRow.created_at,
       updatedAt: ownerRow.updated_at,
     };
@@ -133,6 +150,7 @@ export class DiscoveryWorker {
                 money_per_minute, priority_score, priority_tier, status, status_reason,
                 first_seen_at, last_verified_at, expires_at, created_at, updated_at
               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'INELIGIBLE', 'RESEARCH_ONLY', ?, ?, 'NORMAL', 0, 0, 0, 100, 0, 0, 0, 'P5', 'SCAM_SUSPECTED', ?, ?, ?, ?, ?, ?)
+              ON CONFLICT (source_url) DO NOTHING
             `, [
               oppId, candidate.rawTitle, candidate.category, candidate.sourceUrl, candidate.sourceDomain,
               candidate.sourceType, candidate.rawText.slice(0, 300), candidate.claimedRewardAmount,
@@ -202,6 +220,7 @@ export class DiscoveryWorker {
               human_action_required_reason, human_action_instructions,
               first_seen_at, last_verified_at, expires_at, created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (source_url) DO NOTHING
           `, [
             oppId, candidate.rawTitle, candidate.category, candidate.sourceUrl, candidate.sourceDomain,
             candidate.sourceType, candidate.rawText.trim().slice(0, 400), candidate.claimedRewardAmount,

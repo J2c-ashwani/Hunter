@@ -281,6 +281,23 @@ export async function initPgSchema(): Promise<void> {
     await pool.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_duration_ms INTEGER DEFAULT 0`);
     await pool.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_candidates_found INTEGER DEFAULT 0`);
     await pool.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_error TEXT`);
+
+    // Schema parity migrations for opportunities, claims, ledger
+    await pool.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS payout_purpose_code VARCHAR(16) NOT NULL DEFAULT 'P0802'`);
+    await pool.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS external_submission_endpoint TEXT`);
+    await pool.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS external_reference VARCHAR(255)`);
+    await pool.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS payout_transaction_id VARCHAR(255)`);
+    await pool.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS external_submission_endpoint TEXT`);
+    await pool.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS external_reference VARCHAR(255)`);
+    await pool.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS payout_transaction_id VARCHAR(255)`);
+    await pool.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS reconciliation_status VARCHAR(32) NOT NULL DEFAULT 'UNRECONCILED'`);
+    await pool.query(`ALTER TABLE financial_ledger ADD COLUMN IF NOT EXISTS external_reference VARCHAR(255)`);
+    await pool.query(`ALTER TABLE financial_ledger ADD COLUMN IF NOT EXISTS payout_transaction_id VARCHAR(255)`);
+    await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS autonomous_completed_count INTEGER NOT NULL DEFAULT 0`);
+    await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS autonomous_completion_rate NUMERIC(5, 2) NOT NULL DEFAULT 0.0`);
+    await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS paypal_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
+    await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS bank_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
+    await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS platform_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
   } finally {
     client.release();
   }
