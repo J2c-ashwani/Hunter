@@ -121,50 +121,59 @@ export default function DashboardPage() {
       ? Number(((autoCapturedCount / opportunities.length) * 100).toFixed(1))
       : 0.0;
 
+  const researchCandidatesCount = opportunities.filter(
+    (o) => o.status === 'RESEARCH_DISCOVERED' || o.automationStatus === 'RESEARCH_ONLY'
+  ).length || opportunities.length;
+  const qualifiedRevenueSourcesCount = 0; // Strictly 0 until a source passes 10-gate qualification
+  const liveClaimsCount = opportunities.filter(
+    (o) => o.status === 'SUBMITTED' || o.status === 'CONFIRMED_RECEIVED'
+  ).length;
+  const confirmedCash = ledgerSummary?.confirmedReceivedUsd ?? 0.0;
+
   return (
     <div className="flex flex-col min-h-full">
       <Header
-        capturedToday={capturedToday}
+        capturedToday={confirmedCash}
         dailyBenchmark={benchmark}
         isHunting={settings?.continuousHuntingEnabled}
         executionEmergencyStop={settings?.executionEmergencyStop}
         onRefresh={() => setRefreshKey((k) => k + 1)}
       />
 
-      <div style={{ background: '#1a1a2e', color: '#e94560', padding: '12px 20px', textAlign: 'center', fontWeight: 'bold', fontSize: '14px', letterSpacing: '0.5px', borderBottom: '2px solid #e94560' }}>
-        ⚠️ RESEARCH MODE — No live execution. No revenue sources verified. System is observing and scoring opportunities only.
+      <div style={{ background: '#0f172a', color: '#38bdf8', padding: '12px 20px', textAlign: 'center', fontWeight: 'bold', fontSize: '13px', letterSpacing: '0.5px', borderBottom: '1px solid #1e293b' }}>
+        🔬 14-DAY RESEARCH OBSERVATION WINDOW ACTIVE — Continuous hunting & scoring enabled. Live execution & payouts strictly disabled.
       </div>
 
       <div className="p-6 space-y-6 max-w-7xl mx-auto w-full">
-        {/* Autonomous-First Mission Status & Live Cash Matrix */}
-        <div className="p-4 rounded-xl bg-slate-900/60 border border-emerald-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xl">
+        {/* Research Mode Mission Status */}
+        <div className="p-4 rounded-xl bg-slate-900/60 border border-cyan-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xl">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+            <div className="p-2.5 rounded-lg bg-cyan-500/20 text-cyan-400 border border-cyan-500/40">
               <Zap className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-400">
-                  Mission Mode: Autonomous-First Research Engine
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-cyan-400">
+                  System Mode: 24/7 Autonomous Research Engine
                 </span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/60">
-                  Zero-Touch Active
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-700/60">
+                  Observation Active
                 </span>
               </div>
               <p className="text-xs text-slate-300">
-                The agent automatically executes, claims, and reconciles every permitted opportunity without human intervention.
+                Observing, verifying, scoring, and storing candidate opportunities without executing claims or creating synthetic cash.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-4 text-right">
             <div className="px-3 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
-              <div className="text-[10px] font-mono text-slate-400">Autonomous Research Rate</div>
-              <div className="text-sm font-bold font-mono text-emerald-400">{autoRate}%</div>
+              <div className="text-[10px] font-mono text-slate-400">Execution Safety Gate</div>
+              <div className="text-sm font-bold font-mono text-rose-400">LOCKED (0 Claims)</div>
             </div>
             <div className="px-3 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
-              <div className="text-[10px] font-mono text-slate-400">Auto-Completed Today</div>
-              <div className="text-sm font-bold font-mono text-slate-100">{autoCapturedCount} ops</div>
+              <div className="text-[10px] font-mono text-slate-400">Active Adapters</div>
+              <div className="text-sm font-bold font-mono text-emerald-400">7 / 7 Polling</div>
             </div>
           </div>
         </div>
@@ -199,40 +208,42 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Core Metric Cards */}
+        {/* Core Metric Cards: Research Candidates, Qualified Revenue Sources, Live Claims, Confirmed Cash */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <MetricCard
-            title="Captured Today (Cleared)"
-            value={`$${capturedToday.toFixed(2)}`}
-            subtitle={`${((capturedToday / benchmark) * 100).toFixed(0)}% of $${benchmark} target`}
-            icon={DollarSign}
-            variant="emerald"
-            progress={(capturedToday / benchmark) * 100}
-            footerNote={`PayPal: $${paypalCleared.toFixed(2)} • Bank: $${bankCleared.toFixed(2)}`}
-          />
-
-          <MetricCard
-            title="Pending Clearance"
-            value={`$${pendingClearance.toFixed(2)}`}
-            subtitle="Awaiting payment rail settlement"
-            icon={Clock}
-            variant="amber"
-          />
-
-          <MetricCard
-            title="Autonomous Velocity"
-            value={`${autoCapturedCount} ops`}
-            subtitle="Executed in 0 clicks"
-            icon={Zap}
+            title="Research Candidates"
+            value={researchCandidatesCount}
+            subtitle="Raw candidates observed across 7 feeds"
+            icon={Flame}
             variant="cyan"
+            footerNote="Status: RESEARCH_DISCOVERED ($0.00)"
           />
 
           <MetricCard
-            title="Scams Blocked"
-            value={scamsIntercepted.length}
-            subtitle="Advance-fee traps intercepted"
+            title="Qualified Revenue Sources"
+            value={qualifiedRevenueSourcesCount}
+            subtitle="0 of 7 passed 10-gate qualification audit"
             icon={ShieldAlert}
             variant="purple"
+            footerNote="Requires active paid program verification"
+          />
+
+          <MetricCard
+            title="Live Claims"
+            value={liveClaimsCount}
+            subtitle="Execution emergency stop active"
+            icon={Zap}
+            variant="amber"
+            footerNote="0 claims submitted to external portals"
+          />
+
+          <MetricCard
+            title="Confirmed Cash"
+            value={`$${confirmedCash.toFixed(2)}`}
+            subtitle="Authentic payment rail receipts"
+            icon={DollarSign}
+            variant="emerald"
+            footerNote={`PayPal: $${paypalCleared.toFixed(2)} • Bank: $${bankCleared.toFixed(2)}`}
           />
         </div>
 

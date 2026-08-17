@@ -5,6 +5,7 @@
 
 export type OpportunityStatus =
   | 'DISCOVERED'
+  | 'RESEARCH_DISCOVERED'
   | 'UNVERIFIED'
   | 'VERIFYING'
   | 'VERIFIED'
@@ -41,7 +42,8 @@ export type OpportunityCategory =
 export type AutomationStatus =
   | 'AUTOMATION_ALLOWED'
   | 'AUTOMATION_UNKNOWN'
-  | 'AUTOMATION_PROHIBITED';
+  | 'AUTOMATION_PROHIBITED'
+  | 'RESEARCH_ONLY';
 
 export type EligibilityStatus =
   | 'ELIGIBLE'
