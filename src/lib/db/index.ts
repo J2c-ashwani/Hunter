@@ -146,6 +146,14 @@ function createSqliteTestClient(): DbClient {
     "ALTER TABLE opportunity_claims ADD COLUMN reconciliation_status TEXT NOT NULL DEFAULT 'UNRECONCILED'",
     "ALTER TABLE financial_ledger ADD COLUMN external_reference TEXT",
     "ALTER TABLE financial_ledger ADD COLUMN payout_transaction_id TEXT",
+    // Migration: rename emergency_stop → execution_emergency_stop, add research_enabled
+    "ALTER TABLE system_settings ADD COLUMN execution_emergency_stop INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE system_settings ADD COLUMN research_enabled INTEGER NOT NULL DEFAULT 1",
+    // Scan telemetry columns for source_adapters
+    "ALTER TABLE source_adapters ADD COLUMN last_scan_status TEXT",
+    "ALTER TABLE source_adapters ADD COLUMN last_scan_duration_ms INTEGER DEFAULT 0",
+    "ALTER TABLE source_adapters ADD COLUMN last_scan_candidates_found INTEGER DEFAULT 0",
+    "ALTER TABLE source_adapters ADD COLUMN last_scan_error TEXT",
   ];
   for (const m of migrations) {
     try { sqlite.exec(m); } catch { /* duplicate column */ }

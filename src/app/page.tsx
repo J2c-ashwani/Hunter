@@ -127,7 +127,7 @@ export default function DashboardPage() {
         capturedToday={capturedToday}
         dailyBenchmark={benchmark}
         isHunting={settings?.continuousHuntingEnabled}
-        emergencyStop={settings?.emergencyStop}
+        executionEmergencyStop={settings?.executionEmergencyStop}
         onRefresh={() => setRefreshKey((k) => k + 1)}
       />
 

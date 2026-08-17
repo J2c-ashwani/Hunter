@@ -5,8 +5,8 @@ import { validateApiAuth } from '@/lib/auth/session';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const active = await EmergencyStopManager.isEmergencyStopActive();
-  return NextResponse.json({ emergencyStop: active });
+  const active = await EmergencyStopManager.isExecutionEmergencyStopActive();
+  return NextResponse.json({ executionEmergencyStop: active });
 }
 
 export async function POST(req: NextRequest) {
@@ -25,5 +25,5 @@ export async function POST(req: NextRequest) {
   const reason = body.reason || `Emergency stop state change triggered by ${auth.actor}`;
 
   const result = await EmergencyStopManager.setEmergencyStop(active, reason, 'OWNER');
-  return NextResponse.json({ success: true, emergencyStop: result, actor: auth.actor });
+  return NextResponse.json({ success: true, executionEmergencyStop: result, actor: auth.actor });
 }

@@ -279,7 +279,8 @@ export interface SystemSettings {
   dryRunMode: boolean;
   liveExecutionEnabled: boolean;
   autoExecutionEnabled: boolean;     // Autonomous-First: automatically execute permitted ready claims
-  emergencyStop: boolean;
+  executionEmergencyStop: boolean;   // Blocks execution & payout only, NOT discovery/research
+  researchEnabled: boolean;          // Controls whether discovery/research cycle runs
   dailyBenchmarkUsd: number;         // Default $100
   continuousHuntingEnabled: boolean;
   scanIntervalSeconds: number;       // Default 300 (5 mins)

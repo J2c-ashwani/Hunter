@@ -54,7 +54,7 @@ export class ExecutionWorker {
     }
 
     // 1. EMERGENCY STOP CHECK
-    if (await EmergencyStopManager.isEmergencyStopActive()) {
+    if (await EmergencyStopManager.isExecutionEmergencyStopActive()) {
       return {
         success: false,
         mode: 'DRY_RUN',

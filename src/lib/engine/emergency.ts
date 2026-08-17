@@ -8,16 +8,16 @@ import { randomUUID } from 'crypto';
 
 export class EmergencyStopManager {
   /**
-   * Checks whether Emergency Stop is currently active
+   * Checks whether Execution Emergency Stop is currently active
    */
-  public static async isEmergencyStopActive(): Promise<boolean> {
+  public static async isExecutionEmergencyStopActive(): Promise<boolean> {
     const db = getDb();
-    const row = await db.queryOne('SELECT emergency_stop FROM system_settings WHERE id = ?', ['settings-global']) as { emergency_stop: number } | undefined;
-    return Boolean(row?.emergency_stop);
+    const row = await db.queryOne('SELECT execution_emergency_stop FROM system_settings WHERE id = ?', ['settings-global']) as { execution_emergency_stop: number } | undefined;
+    return Boolean(row?.execution_emergency_stop);
   }
 
   /**
-   * Triggers or clears the Emergency Stop
+   * Triggers or clears the Execution Emergency Stop
    */
   public static async setEmergencyStop(active: boolean, reason: string, actor: 'OWNER' | 'AUTONOMOUS_AGENT' = 'OWNER'): Promise<boolean> {
     const db = getDb();
@@ -25,7 +25,7 @@ export class EmergencyStopManager {
 
     await db.execute(`
       UPDATE system_settings
-      SET emergency_stop = ?, updated_at = ?
+      SET execution_emergency_stop = ?, updated_at = ?
       WHERE id = 'settings-global'
     `, [active ? 1 : 0, now]);
 
@@ -43,7 +43,7 @@ export class EmergencyStopManager {
       actor,
       active ? 'BLOCKED' : 'PASS',
       reason,
-      JSON.stringify({ emergencyStop: active })
+      JSON.stringify({ executionEmergencyStop: active })
     ]);
 
     // Record security event
@@ -57,7 +57,7 @@ export class EmergencyStopManager {
       active ? 'CRITICAL' : 'INFO',
       'EMERGENCY_STOP_TRIGGERED',
       'system.internal',
-      `Emergency stop status changed to: ${active ? 'ENGAGED' : 'DISENGAGED'} by ${actor}. Reason: ${reason}`,
+      `Execution Emergency Stop status changed to: ${active ? 'ENGAGED' : 'DISENGAGED'} by ${actor}. Reason: ${reason}`,
       `State: ${active}`
     ]);
 

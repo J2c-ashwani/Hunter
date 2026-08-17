@@ -10,6 +10,7 @@ import { PayPalPayoutRail } from '../payouts/paypal';
 import { BankTransferPayoutRail } from '../payouts/bank';
 import { PlatformBalancePayoutRail } from '../payouts/platform';
 import { LedgerEngine } from '../engine/ledger';
+import { EmergencyStopManager } from '../engine/emergency';
 import { PayoutMethodType } from '@/types';
 import { randomUUID } from 'crypto';
 
@@ -20,6 +21,12 @@ export class PayoutMonitorWorker {
 
   public async runReconciliationCycle(): Promise<{ reconciledCount: number; totalClearedUsd: number }> {
     const db = getDb();
+
+    // Execution emergency stop blocks payout reconciliation
+    if (await EmergencyStopManager.isExecutionEmergencyStopActive()) {
+      return { reconciledCount: 0, totalClearedUsd: 0 };
+    }
+
     const now = new Date().toISOString();
     const todayStr = now.slice(0, 10);
 

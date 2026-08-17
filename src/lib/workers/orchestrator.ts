@@ -6,7 +6,6 @@
 import { DiscoveryWorker } from './discovery';
 import { ExecutionWorker } from './execution';
 import { PayoutMonitorWorker } from './payout-monitor';
-import { EmergencyStopManager } from '../engine/emergency';
 import { getDb } from '../db';
 
 export interface TelemetryLog {
@@ -99,13 +98,21 @@ class WorkerOrchestrator {
     execution: any;
     payout: any;
   }> {
-    if (await EmergencyStopManager.isEmergencyStopActive()) {
-      this.addLog('EmergencyStop', 'HUNTING HALTED: Emergency Stop is active.', 'ERROR');
-      return { discovery: null, execution: null, payout: null };
-    }
+    // Load system settings for phase gating
+    const db = getDb();
+    const settings = await db.queryOne('SELECT research_enabled, execution_emergency_stop, auto_execution_enabled FROM system_settings LIMIT 1') as any;
+    const executionHalted = Boolean(settings?.execution_emergency_stop);
+    const researchEnabled = settings?.research_enabled !== false; // default true
+    const isAutoExecutionActive = Boolean(settings?.auto_execution_enabled);
 
-    this.addLog('DiscoveryWorker', 'Scanning all 5 active opportunity source adapters...', 'INFO');
-    const discovery = await this.discoveryWorker.runDiscoveryCycle();
+    // Phase 1: DISCOVERY — runs even when execution emergency stop is active
+    let discovery = { discoveredCount: 0, verifiedCount: 0, eligibleCount: 0, scamsRejectedCount: 0 };
+    if (researchEnabled) {
+      this.addLog('DiscoveryWorker', 'Scanning all active source adapters (RESEARCH mode)...', 'INFO');
+      discovery = await this.discoveryWorker.runDiscoveryCycle();
+    } else {
+      this.addLog('DiscoveryWorker', 'Research is disabled (research_enabled=false). Skipping discovery.', 'WARN');
+    }
     if (discovery.discoveredCount > 0) {
       this.addLog(
         'DiscoveryWorker',
@@ -122,10 +129,27 @@ class WorkerOrchestrator {
       );
     }
 
+    // Phase 2: EXECUTION — blocked by execution_emergency_stop
+    if (executionHalted) {
+      this.addLog('ExecutionGuard', 'Execution emergency stop is active. Skipping execution and payout. Discovery completed.', 'WARN');
+      // Still write audit log for the discovery phase
+      const now2 = new Date().toISOString();
+      try {
+        await db.execute(`
+          INSERT INTO audit_logs (
+            id, timestamp, worker_name, action, target_id, actor, policy_check_result, reason, metadata
+          ) VALUES (?, ?, 'WorkerOrchestrator', 'SCAN_CYCLE_COMPLETED', 'system-adapters', 'AUTONOMOUS_AGENT', 'PASS', ?, ?)
+        `, [
+          `audit-${Math.random().toString(36).slice(2, 9)}`,
+          now2,
+          `Research-only cycle. Discovered ${discovery.discoveredCount} candidates, verified ${discovery.verifiedCount}. Execution halted by emergency stop.`,
+          JSON.stringify({ discovered: discovery.discoveredCount, verified: discovery.verifiedCount, executionHalted: true })
+        ]);
+      } catch (e) { /* ignore */ }
+      return { discovery, execution: null, payout: null };
+    }
+
     // Autonomous-First Execution: Execute all permitted READY opportunities (P0, P1, P2)
-    const db = getDb();
-    const settings = await db.queryOne('SELECT * FROM system_settings LIMIT 1') as any;
-    const isAutoExecutionActive = settings ? Boolean(settings.auto_execution_enabled) : true;
 
     let executionResults: any[] = [];
     if (isAutoExecutionActive) {

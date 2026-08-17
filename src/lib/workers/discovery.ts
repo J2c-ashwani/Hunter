@@ -66,14 +66,32 @@ export class DiscoveryWorker {
     let scamsRejectedCount = 0;
 
     for (const adapter of this.adapters) {
+      const scanStart = Date.now();
+      let scanStatus = 'SKIPPED';
+      let scanError: string | null = null;
+      let adapterCandidateCount = 0;
+
       if (!adapter.isAvailable()) {
         console.warn(`[DiscoveryWorker] Adapter ${adapter.name} circuit is OPEN. Skipping.`);
+        scanStatus = 'CIRCUIT_OPEN';
+        // Record telemetry even for skipped adapters
+        const scanDuration = Date.now() - scanStart;
+        try {
+          await db.execute(`
+            UPDATE source_adapters SET
+              last_scanned_at = ?, last_scan_status = ?, last_scan_duration_ms = ?,
+              last_scan_candidates_found = 0, last_scan_error = ?, updated_at = ?
+            WHERE id = ?
+          `, [now, scanStatus, scanDuration, 'Circuit breaker open', now, adapter.id]);
+        } catch (e) { /* ignore */ }
         continue;
       }
 
       try {
         const candidates = await adapter.discoverCandidates();
+        adapterCandidateCount = candidates.length;
         discoveredCount += candidates.length;
+        scanStatus = 'SUCCESS';
 
         for (const candidate of candidates) {
           // Check if already exists by source URL
@@ -234,6 +252,29 @@ export class DiscoveryWorker {
       } catch (err: any) {
         console.error(`[DiscoveryWorker] Error polling adapter ${adapter.name}:`, err);
         adapter.recordFailure();
+        scanStatus = 'ERROR';
+        scanError = (err.message || 'Unknown error').slice(0, 500);
+      }
+
+      // Record scan telemetry in source_adapters
+      const scanDuration = Date.now() - scanStart;
+      try {
+        await db.execute(`
+          UPDATE source_adapters SET
+            last_scanned_at = ?, last_scan_status = ?, last_scan_duration_ms = ?,
+            last_scan_candidates_found = ?, last_scan_error = ?,
+            total_opportunities_found = total_opportunities_found + ?,
+            consecutive_failures = ?,
+            updated_at = ?
+          WHERE id = ?
+        `, [
+          now, scanStatus, scanDuration, adapterCandidateCount, scanError,
+          adapterCandidateCount,
+          scanStatus === 'ERROR' ? (adapter as any).consecutiveFailures || 0 : 0,
+          now, adapter.id
+        ]);
+      } catch (e) {
+        console.warn(`[DiscoveryWorker] Failed to record scan telemetry for ${adapter.name}:`, e);
       }
     }
 

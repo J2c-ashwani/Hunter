@@ -46,12 +46,12 @@ export function seedDatabaseSync(db: Database.Database): void {
   db.prepare(`
     INSERT OR IGNORE INTO system_settings (
       id, dry_run_mode, live_execution_enabled, auto_execution_enabled,
-      emergency_stop, daily_benchmark_usd, continuous_hunting_enabled,
+      execution_emergency_stop, research_enabled, daily_benchmark_usd, continuous_hunting_enabled,
       scan_interval_seconds, auto_execution_p0_only, max_execution_time_minutes,
       tier3_ai_model_enabled, updated_at
     ) VALUES (
       'settings-global', 0, 0, 0,
-      1, 1000.0, 1,
+      1, 1, 1000.0, 1,
       120, 0, 10, 1, datetime('now')
     )
   `).run();

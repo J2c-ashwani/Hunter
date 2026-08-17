@@ -7,7 +7,7 @@ interface HeaderProps {
   capturedToday?: number;
   dailyBenchmark?: number;
   isHunting?: boolean;
-  emergencyStop?: boolean;
+  executionEmergencyStop?: boolean;
   onRefresh?: () => void;
 }
 
@@ -15,17 +15,17 @@ export function Header({
   capturedToday = 0.0,
   dailyBenchmark = 100.0,
   isHunting = true,
-  emergencyStop = false,
+  executionEmergencyStop = false,
   onRefresh,
 }: HeaderProps) {
-  const [isEmergencyActive, setIsEmergencyActive] = useState(emergencyStop);
+  const [isEmergencyActive, setIsEmergencyActive] = useState(executionEmergencyStop);
   const [isScanning, setIsScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState<string | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
 
   useEffect(() => {
-    setIsEmergencyActive(emergencyStop);
-  }, [emergencyStop]);
+    setIsEmergencyActive(executionEmergencyStop);
+  }, [executionEmergencyStop]);
 
   const percentage = Math.min(100, Math.round((capturedToday / dailyBenchmark) * 100));
 

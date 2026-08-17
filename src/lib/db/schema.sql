@@ -177,7 +177,8 @@ CREATE TABLE IF NOT EXISTS system_settings (
   dry_run_mode INTEGER NOT NULL DEFAULT 1,
   live_execution_enabled INTEGER NOT NULL DEFAULT 0,
   auto_execution_enabled INTEGER NOT NULL DEFAULT 1, -- Autonomous-first execution
-  emergency_stop INTEGER NOT NULL DEFAULT 0,
+  execution_emergency_stop INTEGER NOT NULL DEFAULT 0,
+  research_enabled INTEGER NOT NULL DEFAULT 1,
   daily_benchmark_usd REAL NOT NULL DEFAULT 100.0,
   continuous_hunting_enabled INTEGER NOT NULL DEFAULT 1,
   scan_interval_seconds INTEGER NOT NULL DEFAULT 300,

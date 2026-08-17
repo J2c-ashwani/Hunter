@@ -113,9 +113,45 @@ export default function SourcesPage() {
                 </div>
               </div>
 
-              <div className="pt-2 text-[10px] font-mono text-slate-500 flex items-center justify-between">
-                <span>Last Polled: {new Date(ad.last_scanned_at || Date.now()).toLocaleTimeString()}</span>
-                <span>Failures: {ad.consecutive_failures}</span>
+              {/* Scan Telemetry */}
+              <div className="grid grid-cols-2 gap-2 p-3 rounded-lg bg-slate-950/60 border border-slate-800/60 text-xs font-mono">
+                <div>
+                  <div className="text-[10px] text-slate-500">Last Scan Status</div>
+                  <div className={`font-bold ${
+                    ad.last_scan_status === 'SUCCESS' ? 'text-emerald-400' :
+                    ad.last_scan_status === 'ERROR' ? 'text-rose-400' :
+                    ad.last_scan_status === 'CIRCUIT_OPEN' ? 'text-amber-400' :
+                    'text-slate-500'
+                  }`}>
+                    {ad.last_scan_status || 'NEVER_RUN'}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] text-slate-500">Candidates Found</div>
+                  <div className="font-bold text-cyan-300">{ad.last_scan_candidates_found ?? '—'}</div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] text-slate-500">Scan Duration</div>
+                  <div className="text-slate-300">{ad.last_scan_duration_ms ? `${ad.last_scan_duration_ms}ms` : '—'}</div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] text-slate-500">Last Scanned</div>
+                  <div className="text-slate-300">{ad.last_scanned_at ? new Date(ad.last_scanned_at).toLocaleString() : 'Never'}</div>
+                </div>
+              </div>
+
+              {/* Error display if last scan failed */}
+              {ad.last_scan_status === 'ERROR' && ad.last_scan_error && (
+                <div className="p-2 rounded-lg bg-rose-950/40 border border-rose-800/60 text-[10px] font-mono text-rose-300 truncate">
+                  Error: {ad.last_scan_error}
+                </div>
+              )}
+
+              <div className="pt-1 text-[10px] font-mono text-slate-500 flex items-center justify-between">
+                <span>Consecutive Failures: {ad.consecutive_failures}</span>
               </div>
             </div>
           );

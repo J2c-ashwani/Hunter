@@ -26,7 +26,6 @@ if (fs.existsSync(envLocalPath)) {
 import { DiscoveryWorker } from '../src/lib/workers/discovery';
 import { ExecutionWorker } from '../src/lib/workers/execution';
 import { PayoutMonitorWorker } from '../src/lib/workers/payout-monitor';
-import { EmergencyStopManager } from '../src/lib/engine/emergency';
 import { QueueResilienceManager } from '../src/lib/workers/queue-resilience';
 import { getDb, closeDb } from '../src/lib/db';
 
@@ -51,10 +50,10 @@ async function executeDaemonCycle() {
 
   console.log(`\n[${timestamp}] --- Autonomous Cycle #${cycleCount} ---`);
 
-  if (EmergencyStopManager.isEmergencyStopActive()) {
-    console.warn('[EMERGENCY STOP ACTIVE] Execution halted by owner. Sleeping...');
-    return;
-  }
+  // Load settings for phase gating
+  const settings = await db.queryOne('SELECT research_enabled, execution_emergency_stop, auto_execution_enabled FROM system_settings LIMIT 1') as any;
+  const researchEnabled = settings?.research_enabled !== false;
+  const executionHalted = Boolean(settings?.execution_emergency_stop);
 
   try {
     console.log('[Daemon] 0. Running Queue Resilience Check...');
@@ -63,33 +62,47 @@ async function executeDaemonCycle() {
       console.log(`[Daemon]    Recovered ${recovery.recoveredClaimsCount} stranded claims.`);
     }
 
-    // 1. DISCOVERY & POLICY VERIFICATION
-    console.log('[Daemon] 1. Ingesting & Verifying live source candidates against 10 gates...');
-    const discovery = await discoveryWorker.runDiscoveryCycle();
-    console.log(`[Daemon] -> Discovered: ${discovery.discoveredCount} | Verified Legitimate: ${discovery.verifiedCount} | Scams Blocked: ${discovery.scamsRejectedCount}`);
+    // Phase 1: DISCOVERY — runs even when execution emergency stop is active
+    if (researchEnabled) {
+      console.log('[Daemon] 1. Ingesting & Verifying live source candidates against 10 gates...');
+      const discovery = await discoveryWorker.runDiscoveryCycle();
+      console.log(`[Daemon] -> Discovered: ${discovery.discoveredCount} | Verified Legitimate: ${discovery.verifiedCount} | Scams Blocked: ${discovery.scamsRejectedCount}`);
+    } else {
+      console.log('[Daemon] 1. Research disabled. Skipping discovery.');
+    }
+
+    // Phase 2: EXECUTION — blocked by execution emergency stop
+    if (executionHalted) {
+      console.warn('[EXECUTION EMERGENCY STOP ACTIVE] Discovery completed. Execution and payout halted.');
+      return;
+    }
 
     // 2. AUTONOMOUS-FIRST EXECUTION (Zero-Touch)
     console.log('[Daemon] 2. Auto-executing permitted READY opportunities...');
-    const readyOpps = await db.query(`
-      SELECT id, title, reward_amount, payout_method, payout_purpose_code, priority_tier
-      FROM opportunities
-      WHERE status = 'READY'
-        AND automation_status = 'AUTOMATION_ALLOWED'
-        AND cash_required = 0
-      ORDER BY priority_score DESC
-      LIMIT 10
-    `) as any[];
+    if (settings?.auto_execution_enabled) {
+      const readyOpps = await db.query(`
+        SELECT id, title, reward_amount, payout_method, payout_purpose_code, priority_tier
+        FROM opportunities
+        WHERE status = 'READY'
+          AND automation_status = 'AUTOMATION_ALLOWED'
+          AND cash_required = 0
+        ORDER BY priority_score DESC
+        LIMIT 10
+      `) as any[];
 
-    let autoExecutedCount = 0;
-    for (const opp of readyOpps) {
-      console.log(`[Daemon] -> Auto-claiming: "${opp.title}" ($${opp.reward_amount}) [Rail: ${opp.payout_method}, Purpose: ${opp.payout_purpose_code}]`);
-      const claimResult = await executionWorker.executeClaim(opp.id);
-      if (claimResult.success) {
-        autoExecutedCount++;
-        console.log(`[Daemon]    ✓ Claim Accepted! External Ref: ${claimResult.externalReference}`);
-      } else {
-        console.warn(`[Daemon]    ✗ Skipped: ${claimResult.error}`);
+      let autoExecutedCount = 0;
+      for (const opp of readyOpps) {
+        console.log(`[Daemon] -> Auto-claiming: "${opp.title}" ($${opp.reward_amount}) [Rail: ${opp.payout_method}, Purpose: ${opp.payout_purpose_code}]`);
+        const claimResult = await executionWorker.executeClaim(opp.id);
+        if (claimResult.success) {
+          autoExecutedCount++;
+          console.log(`[Daemon]    ✓ Claim Accepted! External Ref: ${claimResult.externalReference}`);
+        } else {
+          console.warn(`[Daemon]    ✗ Skipped: ${claimResult.error}`);
+        }
       }
+    } else {
+      console.log('[Daemon] 2. Auto-execution disabled in settings. Skipping execution.');
     }
 
     // 3. PAYOUT RECONCILIATION

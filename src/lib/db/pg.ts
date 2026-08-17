@@ -246,7 +246,8 @@ export async function initPgSchema(): Promise<void> {
         dry_run_mode BOOLEAN NOT NULL DEFAULT FALSE,
         live_execution_enabled BOOLEAN NOT NULL DEFAULT FALSE,
         auto_execution_enabled BOOLEAN NOT NULL DEFAULT FALSE,
-        emergency_stop BOOLEAN NOT NULL DEFAULT TRUE,
+        execution_emergency_stop BOOLEAN NOT NULL DEFAULT TRUE,
+        research_enabled BOOLEAN NOT NULL DEFAULT TRUE,
         daily_benchmark_usd NUMERIC(10, 2) NOT NULL DEFAULT 1000.0,
         continuous_hunting_enabled BOOLEAN NOT NULL DEFAULT TRUE,
         scan_interval_seconds INTEGER NOT NULL DEFAULT 120,
@@ -255,9 +256,31 @@ export async function initPgSchema(): Promise<void> {
         tier3_ai_model_enabled BOOLEAN NOT NULL DEFAULT TRUE,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      -- Migration: rename emergency_stop → execution_emergency_stop, add research_enabled
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS research_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+      ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS execution_emergency_stop BOOLEAN NOT NULL DEFAULT TRUE;
     `);
 
     console.log('[PostgreSQL] Schema initialized successfully.');
+
+    // Migration: add new columns
+    await pool.query(`ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS research_enabled BOOLEAN NOT NULL DEFAULT TRUE`);
+    await pool.query(`ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS execution_emergency_stop BOOLEAN NOT NULL DEFAULT TRUE`);
+
+    // Copy emergency_stop value to execution_emergency_stop if emergency_stop column still exists
+    try {
+      await pool.query(`UPDATE system_settings SET execution_emergency_stop = emergency_stop WHERE execution_emergency_stop IS NULL OR execution_emergency_stop = TRUE`);
+      await pool.query(`ALTER TABLE system_settings DROP COLUMN IF EXISTS emergency_stop`);
+    } catch (e) {
+      // Column may already be dropped — safe to ignore
+    }
+
+    // Add scan telemetry columns to source_adapters
+    await pool.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_status VARCHAR(32)`);
+    await pool.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_duration_ms INTEGER DEFAULT 0`);
+    await pool.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_candidates_found INTEGER DEFAULT 0`);
+    await pool.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_error TEXT`);
   } finally {
     client.release();
   }
@@ -271,7 +294,7 @@ export async function initPgSchema(): Promise<void> {
  * CRITICAL DEFAULTS:
  *   live_execution_enabled = FALSE (research mode)
  *   auto_execution_enabled = FALSE (no automatic claims)
- *   emergency_stop = TRUE (halted until verified real source)
+ *   execution_emergency_stop = TRUE (halted until verified real source)
  *   All adapters marked RESEARCH_ONLY
  */
 export async function seedPgDatabase(): Promise<void> {
@@ -302,17 +325,18 @@ export async function seedPgDatabase(): Promise<void> {
   await pool.query(`
     INSERT INTO system_settings (
       id, dry_run_mode, live_execution_enabled, auto_execution_enabled,
-      emergency_stop, daily_benchmark_usd, continuous_hunting_enabled,
+      execution_emergency_stop, research_enabled, daily_benchmark_usd, continuous_hunting_enabled,
       scan_interval_seconds, auto_execution_p0_only, max_execution_time_minutes,
       tier3_ai_model_enabled
     ) VALUES (
       'settings-global', FALSE, FALSE, FALSE,
-      TRUE, 1000.0, TRUE,
+      TRUE, TRUE, 1000.0, TRUE,
       120, FALSE, 10, TRUE
     ) ON CONFLICT (id) DO UPDATE SET
       live_execution_enabled = FALSE,
       auto_execution_enabled = FALSE,
-      emergency_stop = TRUE,
+      execution_emergency_stop = TRUE,
+      research_enabled = TRUE,
       updated_at = NOW()
   `);
 
