@@ -117,7 +117,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
               bountyProvider: 'Algora',
               bountyUrl: boardUrl,
               initialBountyAmount: parsedBounty,
-              initialFundingEvidence: `Verified open $${parsedBounty} bounty on Algora ${org} board`,
+              initialFundingEvidence: `provider-page funding evidence verified: Open $${parsedBounty} bounty listed on Algora ${org} board`,
               githubHeaders,
             });
 
@@ -337,10 +337,10 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     const expectedValueUsd = bountyAmount * modelProbability;
     const moneyPerMinute = estimatedEffortMinutes > 0 ? expectedValueUsd / estimatedEffortMinutes : 0.0;
 
-    // 7. Payout Terms & Rails
-    const contributorRequirements = 'GitHub Account, Signed CLA/DCO if required by repository';
-    const payoutTerms = 'Distributed via Algora Stripe Connect upon maintainer PR review & merge';
-    const payoutRail = currency === 'USDC' ? 'Algora / Crypto Escrow (USDC)' : 'Algora Stripe Connect (USD)';
+    // 7. Payout Terms & Rails (Source-Level Defaults)
+    const contributorRequirements = 'DEFAULT_GITHUB_PR_FLOW (Unverified CLA requirements — requires repo check)';
+    const payoutTerms = 'PLATFORM_DEFAULT: Distributed via Algora Stripe Connect upon maintainer PR review & merge (Candidate-specific terms unparsed)';
+    const payoutRail = currency === 'USDC' ? 'Algora / Crypto Escrow (USDC) [Platform Default]' : 'Algora Stripe Connect (USD) [Platform Default]';
 
     // 8. Strict Economic Floor Check
     const passesEconomicFloor = expectedValueUsd >= AlgoraFundedIssueAdapter.MIN_EXPECTED_VALUE &&
@@ -397,7 +397,7 @@ Competition: ${audit.openCompetingPrCount} open competing PRs (${audit.competiti
 Payout Terms: ${audit.payoutTerms}
 Payout Rail: ${audit.payoutRail}
 Estimated Effort: ${audit.estimatedEffortMinutes} min
-Model Probability: ${audit.modelProbability.toFixed(2)} (MODEL_ESTIMATE)
+Model Probability: ${audit.modelProbability.toFixed(2)} (MODEL_ESTIMATE — Heuristic, Zero Historical Data)
 Expected Value: $${audit.expectedValueUsd.toFixed(2)}
 EV/min: $${audit.moneyPerMinute.toFixed(2)}/min
 Contributor Requirements: ${audit.contributorRequirements}
