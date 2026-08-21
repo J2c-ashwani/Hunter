@@ -366,6 +366,7 @@ export async function seedPgDatabase(): Promise<void> {
     { id: 'adapter-rebate', name: 'Developer Rebate Adapter', category: 'REBATE_PROMOTION', domain: 'developers.google.com' },
     { id: 'adapter-microtask', name: 'MicroTask Adapter', category: 'MICRO_TASK', domain: 'commonvoice.mozilla.org' },
     { id: 'adapter-competition', name: 'Competition Adapter', category: 'COMPETITION_PRIZE', domain: 'kaggle.com' },
+    { id: 'adapter-algora-funded', name: 'Algora & Funded Issue Research Adapter', category: 'BOUNTY_SECURITY', domain: 'algora.io' },
   ];
 
   for (const a of adapters) {

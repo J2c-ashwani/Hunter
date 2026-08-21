@@ -10,6 +10,7 @@ import { RebateAdapter } from '../adapters/rebate';
 import { MicroTaskAdapter } from '../adapters/microtask';
 import { CompetitionAdapter } from '../adapters/competition';
 import { LiveSecurityBountyAdapter, LiveSettlementPublicAdapter } from '../adapters/live-sources';
+import { AlgoraFundedIssueAdapter } from '../adapters/algora';
 import { VerificationEngine } from '../engine/verification';
 import { EligibilityEngine } from '../engine/eligibility';
 import { ScoringEngine } from '../engine/scoring';
@@ -26,6 +27,7 @@ export class DiscoveryWorker {
     new CompetitionAdapter(),
     new LiveSecurityBountyAdapter(),
     new LiveSettlementPublicAdapter(),
+    new AlgoraFundedIssueAdapter(),
   ];
 
   public async runDiscoveryCycle(): Promise<{
