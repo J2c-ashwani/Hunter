@@ -51,6 +51,13 @@ export const envSchema = z.object({
   SENTRY_DSN: z.string().optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   ALERT_WEBHOOK_URL: z.string().url().optional(),
+
+  // 9. Sales Engine Configuration
+  SALES_PAYPAL_WEBHOOK_ID: z.string().optional(),
+  SALES_ALERT_WEBHOOK_URL: z.string().url().optional(),
+  SALES_AI_DAILY_BUDGET_USD: z.string().default('5'),
+  SALES_EMAIL_API_KEY: z.string().optional(),
+  SALES_EMAIL_PROVIDER: z.enum(['resend', 'brevo']).default('resend'),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

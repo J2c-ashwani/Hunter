@@ -298,6 +298,293 @@ export async function initPgSchema(): Promise<void> {
     await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS paypal_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
     await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS bank_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
     await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS platform_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
+
+    // ══════════════════════════════════════════════════════════════════
+    // SALES ENGINE SCHEMA (Isolated from Hunter — separate tables)
+    // MVP: One genuine FSI Digital sale via real PayPal PAYMENT.CAPTURE.COMPLETED
+    // ══════════════════════════════════════════════════════════════════
+
+    await client.query(`
+      -- Products catalog
+      CREATE TABLE IF NOT EXISTS sales_products (
+        id VARCHAR(64) PRIMARY KEY,
+        name VARCHAR(255) NOT NULL,
+        slug VARCHAR(64) UNIQUE NOT NULL,
+        status VARCHAR(16) NOT NULL DEFAULT 'DISABLED',
+        sales_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+        description TEXT,
+        website_url TEXT,
+        store_url TEXT,
+        default_currency VARCHAR(8) NOT NULL DEFAULT 'CAD',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      -- Product knowledge (crawled facts require owner approval)
+      CREATE TABLE IF NOT EXISTS sales_product_knowledge (
+        id VARCHAR(64) PRIMARY KEY,
+        product_id VARCHAR(64) NOT NULL REFERENCES sales_products(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        title VARCHAR(512) NOT NULL,
+        content_type VARCHAR(32) NOT NULL,
+        topic VARCHAR(255),
+        country VARCHAR(8),
+        province_state VARCHAR(64),
+        industry VARCHAR(128),
+        eligibility TEXT,
+        pricing VARCHAR(255),
+        free_or_paid VARCHAR(8) NOT NULL DEFAULT 'FREE',
+        call_to_action TEXT,
+        content_summary TEXT,
+        source_evidence TEXT,
+        approval_status VARCHAR(16) NOT NULL DEFAULT 'CRAWLED',
+        crawled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_spk_product ON sales_product_knowledge(product_id);
+      CREATE INDEX IF NOT EXISTS idx_spk_approval ON sales_product_knowledge(approval_status);
+
+      -- Prospects (minimal CRM)
+      CREATE TABLE IF NOT EXISTS sales_prospects (
+        id VARCHAR(64) PRIMARY KEY,
+        source VARCHAR(32) NOT NULL,
+        consent_status VARCHAR(16) NOT NULL DEFAULT 'IMPLICIT',
+        email VARCHAR(255),
+        name VARCHAR(255),
+        company VARCHAR(255),
+        country VARCHAR(8),
+        industry VARCHAR(128),
+        company_size VARCHAR(32),
+        need TEXT,
+        product_interest VARCHAR(64),
+        intent_score NUMERIC(5, 2) NOT NULL DEFAULT 0,
+        qualification_score NUMERIC(5, 2) NOT NULL DEFAULT 0,
+        sales_score NUMERIC(5, 2) NOT NULL DEFAULT 0,
+        conversation_state VARCHAR(32) NOT NULL DEFAULT 'NEW',
+        last_contact_at TIMESTAMPTZ,
+        next_followup_at TIMESTAMPTZ,
+        total_followups INTEGER NOT NULL DEFAULT 0,
+        max_followups_reached BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_sp_email ON sales_prospects(email);
+      CREATE INDEX IF NOT EXISTS idx_sp_state ON sales_prospects(conversation_state);
+      CREATE INDEX IF NOT EXISTS idx_sp_intent ON sales_prospects(intent_score DESC);
+
+      -- Conversations
+      CREATE TABLE IF NOT EXISTS sales_conversations (
+        id VARCHAR(64) PRIMARY KEY,
+        prospect_id VARCHAR(64) NOT NULL REFERENCES sales_prospects(id) ON DELETE CASCADE,
+        product_id VARCHAR(64) REFERENCES sales_products(id) ON DELETE SET NULL,
+        channel VARCHAR(32) NOT NULL,
+        state VARCHAR(32) NOT NULL DEFAULT 'NEW',
+        funnel_stage VARCHAR(32) NOT NULL DEFAULT 'DISCOVER',
+        message_count INTEGER NOT NULL DEFAULT 0,
+        last_message_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        agent_session_id VARCHAR(64) NOT NULL,
+        summary TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_sc_prospect ON sales_conversations(prospect_id);
+      CREATE INDEX IF NOT EXISTS idx_sc_state ON sales_conversations(state);
+
+      -- Conversation messages
+      CREATE TABLE IF NOT EXISTS sales_conversation_messages (
+        id VARCHAR(64) PRIMARY KEY,
+        conversation_id VARCHAR(64) NOT NULL REFERENCES sales_conversations(id) ON DELETE CASCADE,
+        role VARCHAR(16) NOT NULL,
+        content TEXT NOT NULL,
+        metadata JSONB,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_scm_conv ON sales_conversation_messages(conversation_id);
+
+      -- Orders (with full attribution)
+      CREATE TABLE IF NOT EXISTS sales_orders (
+        id VARCHAR(64) PRIMARY KEY,
+        prospect_id VARCHAR(64) NOT NULL REFERENCES sales_prospects(id) ON DELETE CASCADE,
+        product_id VARCHAR(64) NOT NULL REFERENCES sales_products(id) ON DELETE CASCADE,
+        conversation_id VARCHAR(64) REFERENCES sales_conversations(id) ON DELETE SET NULL,
+        opportunity_id VARCHAR(64),
+        provider VARCHAR(16) NOT NULL,
+        provider_transaction_id VARCHAR(255),
+        provider_order_id VARCHAR(255),
+        product_name VARCHAR(255) NOT NULL,
+        amount NUMERIC(10, 2) NOT NULL,
+        currency VARCHAR(8) NOT NULL DEFAULT 'CAD',
+        fees NUMERIC(10, 2) NOT NULL DEFAULT 0,
+        net_amount NUMERIC(10, 2) NOT NULL,
+        status VARCHAR(32) NOT NULL DEFAULT 'CREATED',
+        payment_status VARCHAR(32) NOT NULL DEFAULT 'CHECKOUT_STARTED',
+        checkout_url TEXT,
+        first_touch_source VARCHAR(32),
+        last_touch_source VARCHAR(32),
+        source_conversation_id VARCHAR(64),
+        agent_session_id VARCHAR(64),
+        source_campaign VARCHAR(128),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        confirmed_at TIMESTAMPTZ,
+        refunded_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS idx_so_prospect ON sales_orders(prospect_id);
+      CREATE INDEX IF NOT EXISTS idx_so_status ON sales_orders(status);
+      CREATE INDEX IF NOT EXISTS idx_so_provider_tx ON sales_orders(provider, provider_transaction_id);
+
+      -- Revenue events (IMMUTABLE, APPEND-ONLY, EVENT-SOURCED)
+      -- Net revenue is ALWAYS DERIVED from event history, never stored.
+      -- UNIQUE constraint prevents double-counting even if webhook arrives multiple times.
+      CREATE TABLE IF NOT EXISTS sales_revenue_events (
+        id VARCHAR(64) PRIMARY KEY,
+        order_id VARCHAR(64) NOT NULL REFERENCES sales_orders(id) ON DELETE CASCADE,
+        product_id VARCHAR(64) NOT NULL REFERENCES sales_products(id) ON DELETE CASCADE,
+        provider VARCHAR(16) NOT NULL,
+        provider_transaction_id VARCHAR(255) NOT NULL,
+        event_type VARCHAR(32) NOT NULL,
+        amount NUMERIC(10, 2) NOT NULL,
+        fees NUMERIC(10, 2) NOT NULL DEFAULT 0,
+        net_amount NUMERIC(10, 2) NOT NULL,
+        currency VARCHAR(8) NOT NULL DEFAULT 'CAD',
+        prospect_id VARCHAR(64),
+        conversation_id VARCHAR(64),
+        agent_session_id VARCHAR(64),
+        channel VARCHAR(32),
+        campaign VARCHAR(128),
+        verified_at TIMESTAMPTZ NOT NULL,
+        verification_method VARCHAR(16) NOT NULL,
+        webhook_event_id VARCHAR(255),
+        notes TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_sre_idempotency
+        ON sales_revenue_events(provider, provider_transaction_id, event_type);
+      CREATE INDEX IF NOT EXISTS idx_sre_order ON sales_revenue_events(order_id);
+      CREATE INDEX IF NOT EXISTS idx_sre_product ON sales_revenue_events(product_id);
+      CREATE INDEX IF NOT EXISTS idx_sre_webhook ON sales_revenue_events(webhook_event_id);
+
+      -- Objections
+      CREATE TABLE IF NOT EXISTS sales_objections (
+        id VARCHAR(64) PRIMARY KEY,
+        conversation_id VARCHAR(64) NOT NULL REFERENCES sales_conversations(id) ON DELETE CASCADE,
+        prospect_id VARCHAR(64) NOT NULL REFERENCES sales_prospects(id) ON DELETE CASCADE,
+        category VARCHAR(32) NOT NULL,
+        original_message TEXT NOT NULL,
+        agent_response TEXT NOT NULL,
+        resolved BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      -- Follow-ups (configurable, policy-driven)
+      CREATE TABLE IF NOT EXISTS sales_followups (
+        id VARCHAR(64) PRIMARY KEY,
+        prospect_id VARCHAR(64) NOT NULL REFERENCES sales_prospects(id) ON DELETE CASCADE,
+        conversation_id VARCHAR(64) REFERENCES sales_conversations(id) ON DELETE SET NULL,
+        channel VARCHAR(32) NOT NULL,
+        scheduled_at TIMESTAMPTZ NOT NULL,
+        sent_at TIMESTAMPTZ,
+        status VARCHAR(16) NOT NULL DEFAULT 'SCHEDULED',
+        sequence_step INTEGER NOT NULL DEFAULT 0,
+        message_variant_id VARCHAR(64),
+        subject VARCHAR(255),
+        content TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_sf_prospect ON sales_followups(prospect_id);
+      CREATE INDEX IF NOT EXISTS idx_sf_status ON sales_followups(status, scheduled_at);
+
+      -- Sales settings (separate from Hunter system_settings)
+      CREATE TABLE IF NOT EXISTS sales_settings (
+        id VARCHAR(32) PRIMARY KEY,
+        fsi_digital_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        twingenie_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        twingenie_public_status VARCHAR(16) NOT NULL DEFAULT 'PRELAUNCH',
+        sales_mode VARCHAR(32) NOT NULL DEFAULT 'SALES_DRY_RUN',
+        acquisition_mode VARCHAR(16) NOT NULL DEFAULT 'INBOUND',
+        sales_agent_paused BOOLEAN NOT NULL DEFAULT FALSE,
+        max_new_prospects_per_day INTEGER NOT NULL DEFAULT 50,
+        max_outbound_conversations_per_day INTEGER NOT NULL DEFAULT 0,
+        max_followups_per_day INTEGER NOT NULL DEFAULT 10,
+        max_messages_per_prospect INTEGER NOT NULL DEFAULT 20,
+        max_ai_spend_per_day NUMERIC(10, 2) NOT NULL DEFAULT 5.00,
+        followup_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+        cost_governor_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        cost_governor_min_sample_size INTEGER NOT NULL DEFAULT 20,
+        cost_governor_min_observation_days INTEGER NOT NULL DEFAULT 7,
+        alert_webhook_url TEXT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      -- Channel configuration
+      CREATE TABLE IF NOT EXISTS sales_channel_config (
+        id VARCHAR(64) PRIMARY KEY,
+        channel_type VARCHAR(32) UNIQUE NOT NULL,
+        name VARCHAR(128) NOT NULL,
+        enabled BOOLEAN NOT NULL DEFAULT FALSE,
+        can_discover BOOLEAN NOT NULL DEFAULT FALSE,
+        can_contact BOOLEAN NOT NULL DEFAULT FALSE,
+        can_follow_up BOOLEAN NOT NULL DEFAULT FALSE,
+        automation_allowed BOOLEAN NOT NULL DEFAULT FALSE,
+        rate_limit INTEGER NOT NULL DEFAULT 50,
+        consent_requirement VARCHAR(16) NOT NULL DEFAULT 'OPT_IN',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      -- AI cost tracking
+      CREATE TABLE IF NOT EXISTS sales_ai_cost_log (
+        id VARCHAR(64) PRIMARY KEY,
+        timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        model VARCHAR(64) NOT NULL,
+        tokens_input INTEGER NOT NULL DEFAULT 0,
+        tokens_output INTEGER NOT NULL DEFAULT 0,
+        cost NUMERIC(10, 6) NOT NULL DEFAULT 0,
+        purpose VARCHAR(64) NOT NULL,
+        prospect_id VARCHAR(64),
+        conversation_id VARCHAR(64)
+      );
+      CREATE INDEX IF NOT EXISTS idx_sacl_timestamp ON sales_ai_cost_log(timestamp);
+
+      -- Sales alerts
+      CREATE TABLE IF NOT EXISTS sales_alerts (
+        id VARCHAR(64) PRIMARY KEY,
+        timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        severity VARCHAR(16) NOT NULL,
+        alert_type VARCHAR(32) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        details TEXT NOT NULL,
+        product_id VARCHAR(64),
+        prospect_id VARCHAR(64),
+        order_id VARCHAR(64),
+        acknowledged BOOLEAN NOT NULL DEFAULT FALSE,
+        acknowledged_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS idx_sa_type ON sales_alerts(alert_type);
+
+      -- Sales daily metrics
+      CREATE TABLE IF NOT EXISTS sales_daily_metrics (
+        date DATE PRIMARY KEY,
+        prospects_discovered INTEGER NOT NULL DEFAULT 0,
+        prospects_qualified INTEGER NOT NULL DEFAULT 0,
+        conversations INTEGER NOT NULL DEFAULT 0,
+        product_recommendations INTEGER NOT NULL DEFAULT 0,
+        checkout_starts INTEGER NOT NULL DEFAULT 0,
+        checkout_abandoned INTEGER NOT NULL DEFAULT 0,
+        purchases INTEGER NOT NULL DEFAULT 0,
+        refunds INTEGER NOT NULL DEFAULT 0,
+        chargebacks INTEGER NOT NULL DEFAULT 0,
+        gross_revenue NUMERIC(10, 2) NOT NULL DEFAULT 0,
+        fees NUMERIC(10, 2) NOT NULL DEFAULT 0,
+        net_revenue NUMERIC(10, 2) NOT NULL DEFAULT 0,
+        ai_cost NUMERIC(10, 2) NOT NULL DEFAULT 0,
+        total_cost NUMERIC(10, 2) NOT NULL DEFAULT 0,
+        net_contribution NUMERIC(10, 2) NOT NULL DEFAULT 0
+      );
+    `);
+
+    console.log('[PostgreSQL] Sales Engine schema initialized successfully.');
+
   } finally {
     client.release();
   }
@@ -397,4 +684,69 @@ export async function seedPgDatabase(): Promise<void> {
   `);
 
   console.log('[PostgreSQL] Production seed complete (RESEARCH_ONLY mode).');
+
+  // ══════════════════════════════════════════════════════════════════
+  // SALES ENGINE SEED DATA
+  // ══════════════════════════════════════════════════════════════════
+
+  // 1. FSI Digital product (LIVE — primary commercial property)
+  await pool.query(`
+    INSERT INTO sales_products (id, name, slug, status, sales_enabled, description, website_url, default_currency)
+    VALUES (
+      'product-fsi-digital',
+      'FSI Digital',
+      'fsi-digital',
+      'LIVE',
+      TRUE,
+      'Canadian funding discovery platform. Helps businesses find grants, funding programs, and government support.',
+      'https://www.fsidigital.ca',
+      'CAD'
+    ) ON CONFLICT (id) DO NOTHING
+  `);
+
+  // 2. TwinGenie product (PRELAUNCH — do not sell until explicitly enabled)
+  await pool.query(`
+    INSERT INTO sales_products (id, name, slug, status, sales_enabled, description, website_url, store_url, default_currency)
+    VALUES (
+      'product-twingenie',
+      'TwinGenie',
+      'twingenie',
+      'PRELAUNCH',
+      FALSE,
+      'AI-powered mobile application. Currently in closed testing on Google Play.',
+      'https://twingenie.app',
+      NULL,
+      'USD'
+    ) ON CONFLICT (id) DO NOTHING
+  `);
+
+  // 3. Sales Settings — DRY_RUN mode, INBOUND only, follow-up disabled
+  await pool.query(`
+    INSERT INTO sales_settings (
+      id, fsi_digital_enabled, twingenie_enabled, twingenie_public_status,
+      sales_mode, acquisition_mode, sales_agent_paused,
+      followup_enabled, cost_governor_enabled
+    ) VALUES (
+      'sales-settings-global',
+      TRUE, TRUE, 'PRELAUNCH',
+      'SALES_DRY_RUN', 'INBOUND', FALSE,
+      FALSE, TRUE
+    ) ON CONFLICT (id) DO UPDATE SET
+      twingenie_public_status = 'PRELAUNCH',
+      updated_at = NOW()
+  `);
+
+  // 4. Website chat channel (enabled — MVP inbound channel)
+  await pool.query(`
+    INSERT INTO sales_channel_config (id, channel_type, name, enabled, can_discover, can_contact, can_follow_up, automation_allowed, rate_limit, consent_requirement)
+    VALUES ('channel-website-chat', 'WEBSITE_CHAT', 'Website Chat', TRUE, TRUE, TRUE, FALSE, TRUE, 100, 'IMPLICIT')
+    ON CONFLICT (id) DO NOTHING
+  `);
+
+  // 5. Today's sales daily metrics
+  await pool.query(`
+    INSERT INTO sales_daily_metrics (date) VALUES (CURRENT_DATE) ON CONFLICT (date) DO NOTHING
+  `);
+
+  console.log('[PostgreSQL] Sales Engine seed complete (DRY_RUN mode).');
 }

@@ -32,3 +32,20 @@ services:
       # - GITHUB_TOKEN (Personal Access Token)
       # - AUTH_SECRET
       # - INTERNAL_WORKER_SECRET
+  - type: worker
+    name: pasteur-sales-agent
+    runtime: node
+    plan: starter
+    region: oregon
+    buildCommand: npm ci && npm run build
+    startCommand: npm run sales-daemon
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_SSL
+        value: "true"
+      - key: PAYPAL_ENVIRONMENT
+        value: live
+      - key: LOG_LEVEL
+        value: info

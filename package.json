@@ -9,8 +9,10 @@
     "start": "next start -H 0.0.0.0",
     "lint": "next lint",
     "test": "vitest run",
+    "test:sales": "vitest run tests/sales/",
     "pilot": "npx tsx scripts/live-pilot-run.ts",
-    "daemon": "npx tsx scripts/worker-daemon.ts"
+    "daemon": "npx tsx scripts/worker-daemon.ts",
+    "sales-daemon": "npx tsx scripts/sales-daemon.ts"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",
