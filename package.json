@@ -15,6 +15,7 @@
     "sales-daemon": "npx tsx scripts/sales-daemon.ts"
   },
   "dependencies": {
+    "@algora/sdk": "^0.3.1",
     "better-sqlite3": "^11.8.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
