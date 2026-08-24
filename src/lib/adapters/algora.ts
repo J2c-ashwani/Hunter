@@ -57,7 +57,7 @@ export interface BountyVerificationDetails {
   
   // Risk & Gates
   riskFlags: string[];
-  verdict: 'P0_RESEARCH_HIGH_PRIORITY' | 'P1_RESEARCH_VIABLE' | 'P2_RESEARCH_MARGINAL' | 'RESEARCH_REJECTED';
+  verdict: 'P0_RESEARCH_HIGH' | 'P1_RESEARCH_VIABLE' | 'P2_RESEARCH_MICRO_VIABLE' | 'P3_RESEARCH_FIRST_DOLLAR' | 'RESEARCH_REJECTED';
   rejectionReason?: string;
   deadline: string | null;
 }
@@ -69,11 +69,12 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
   readonly sourceDomain = 'algora.io';
   readonly defaultRateLimitPerMinute = 15;
 
-  // 3-Tier Research Economic Thresholds
+  // 4-Tier Research Economic Thresholds
   private static readonly RESEARCH_TIERS = {
-    P0: { minENV: 25.0, minENVPerMin: 1.0 },   // High-priority research candidate
-    P1: { minENV: 10.0, minENVPerMin: 0.50 },  // Viable research candidate
-    P2: { minENV: 5.0,  minENVPerMin: 0.25 },  // Marginal research candidate
+    P0: { minENV: 25.0, minENVPerMin: 1.00 }, // High
+    P1: { minENV: 10.0, minENVPerMin: 0.50 }, // Good
+    P2: { minENV: 2.0,  minENVPerMin: 0.10 }, // Micro-Viable (e.g. $50 Comet Opik with 1 assignee qualifies here)
+    P3: { minENV: 1.0,  minENVPerMin: 0.05 }, // First-Dollar Candidate
   };
 
   // Known high-signal organizations (used as fast seed/cache, not the sole discovery pool)
@@ -282,7 +283,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     let awardStatus: 'OPEN' | 'CLAIMED' | 'AWARDED' | 'UNKNOWN' = bountyStatusText === 'awarded' ? 'AWARDED' : 'OPEN';
     let isAutomatable = false;
     let estimatedEffortMinutes = 60;
-    let verdict: 'P0_RESEARCH_HIGH_PRIORITY' | 'P1_RESEARCH_VIABLE' | 'P2_RESEARCH_MARGINAL' | 'RESEARCH_REJECTED' = 'RESEARCH_REJECTED';
+    let verdict: 'P0_RESEARCH_HIGH' | 'P1_RESEARCH_VIABLE' | 'P2_RESEARCH_MICRO_VIABLE' | 'P3_RESEARCH_FIRST_DOLLAR' | 'RESEARCH_REJECTED' = 'RESEARCH_REJECTED';
     let rejectionReason: string | undefined;
     const deadline: string | null = null;
     let lastActivityDate: string | null = null;
@@ -516,13 +517,16 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     // -------------------------------------------------------------------------
     let tierPassed = false;
     if (expectedNetValueUsd >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P0.minENV && moneyPerMinute >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P0.minENVPerMin) {
-      verdict = 'P0_RESEARCH_HIGH_PRIORITY';
+      verdict = 'P0_RESEARCH_HIGH';
       tierPassed = true;
     } else if (expectedNetValueUsd >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P1.minENV && moneyPerMinute >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P1.minENVPerMin) {
       verdict = 'P1_RESEARCH_VIABLE';
       tierPassed = true;
     } else if (expectedNetValueUsd >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P2.minENV && moneyPerMinute >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P2.minENVPerMin) {
-      verdict = 'P2_RESEARCH_MARGINAL';
+      verdict = 'P2_RESEARCH_MICRO_VIABLE';
+      tierPassed = true;
+    } else if (expectedNetValueUsd >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P3.minENV && moneyPerMinute >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P3.minENVPerMin) {
+      verdict = 'P3_RESEARCH_FIRST_DOLLAR';
       tierPassed = true;
     }
 
