@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS opportunities (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   category TEXT NOT NULL,
-  source_url TEXT NOT NULL,
+  source_url TEXT UNIQUE NOT NULL,
   source_domain TEXT NOT NULL,
   source_type TEXT NOT NULL,
   description TEXT NOT NULL,

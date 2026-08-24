@@ -28,6 +28,17 @@ describe('End-to-End Autonomous Opportunity Research Pipeline', () => {
     await db.execute('DELETE FROM financial_ledger');
     await db.execute("DELETE FROM opportunities WHERE id NOT LIKE 'owner-%'");
 
+    // Ensure an owner profile exists for the tests
+    await db.execute(`
+      INSERT INTO owner_profile (
+        id, full_name, email, country, region, jurisdictions, languages,
+        created_at, updated_at
+      ) VALUES (
+        'owner-1', 'Test Owner', 'test@example.com', 'US', 'CA', '["US", "GLOBAL"]', '["English"]',
+        CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+      ) ON CONFLICT (id) DO NOTHING
+    `);
+
     vi.spyOn(SafeHttpClient, 'safeFetch').mockResolvedValue({
       ok: true,
       status: 200,

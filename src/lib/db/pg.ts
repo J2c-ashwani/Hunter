@@ -67,7 +67,7 @@ export async function initPgSchema(): Promise<void> {
         id VARCHAR(64) PRIMARY KEY,
         title VARCHAR(512) NOT NULL,
         category VARCHAR(64) NOT NULL,
-        source_url TEXT NOT NULL,
+        source_url TEXT UNIQUE NOT NULL,
         source_domain VARCHAR(128) NOT NULL,
         source_type VARCHAR(128) NOT NULL,
         description TEXT,
