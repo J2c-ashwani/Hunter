@@ -335,7 +335,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     const bodyAndTitle = (issue.title || '') + ' ' + (issue.body || '');
     
     // -------------------------------------------------------------------------
-    // Gate 2: Exact bounty amount verified
+    // Gate 2: Exact bounty amount verified & Two-Hop Provider Board Verification
     // -------------------------------------------------------------------------
     if (bountyAmount === 0) {
       const usdcMatch = bodyAndTitle.match(/\[([0-9]+(?:\.[0-9]{2})?)\s*USDC\]/i) || bodyAndTitle.match(/([0-9]+)\s*USDC/i);
@@ -350,6 +350,36 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
         bountyAmount = parseFloat(dollarMatch[1]);
         currency = 'USD';
         fundingEvidence = `Parsed $${bountyAmount} from GitHub issue description`;
+      }
+    }
+
+    const isProviderVerified = !!params.initialFundingEvidence && params.initialFundingEvidence.includes('provider-page funding evidence verified');
+    
+    if (!isProviderVerified) {
+      let foundOnProvider = false;
+      const boardUrls = [
+        `https://algora.io/${repoOwner}/bounties`,
+        `https://algora.io/org/${repoOwner}/bounties/community`
+      ];
+
+      for (const bUrl of boardUrls) {
+        try {
+          const bRes = await SafeHttpClient.safeFetch(bUrl, { timeoutMs: 6000 });
+          if (bRes.ok && bRes.text) {
+            if (bRes.text.includes(issueUrl) || bRes.text.includes(`issues/${issueNumber}`)) {
+              foundOnProvider = true;
+              fundingEvidence = `provider-page funding evidence verified: verified on ${bUrl}`;
+              break;
+            }
+          }
+        } catch (e) {
+          // Ignore fetch errors
+        }
+      }
+
+      if (!foundOnProvider) {
+        status = 'UNVERIFIED';
+        if (!rejectionReason) rejectionReason = 'GATE_2_FAIL: Issue is not verified on provider active bounty board';
       }
     }
 
