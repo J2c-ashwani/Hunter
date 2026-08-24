@@ -29,6 +29,7 @@ export default function DashboardPage() {
   const [selectedHumanOpp, setSelectedHumanOpp] = useState<Opportunity | null>(null);
   const [isClaiming, setIsClaiming] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [activeTab, setActiveTab] = useState<'RESEARCH' | 'READY'>('RESEARCH');
 
   const fetchData = async () => {
     try {
@@ -249,47 +250,89 @@ export default function DashboardPage() {
 
         {/* 2-Column Main Section */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left 2 Cols: High Priority Queue */}
+          {/* Left 2 Cols: Opportunity Pipeline with Tab Switcher */}
           <div className="lg:col-span-2 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-3">
                 <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
-                  <Flame className="w-4 h-4 text-emerald-400" />
-                  <span>High-Priority Opportunity Queue (P0 / P1)</span>
+                  <Flame className="w-4 h-4 text-cyan-400" />
+                  <span>Opportunity Stream</span>
                 </h2>
-                <p className="text-xs text-slate-400">
-                  Pre-verified, zero-cash opportunities ranked by highest Money-per-Minute ($/min).
-                </p>
+                <div className="flex rounded-lg bg-slate-950 p-0.5 border border-slate-800 text-xs font-mono">
+                  <button
+                    onClick={() => setActiveTab('RESEARCH')}
+                    className={`px-3 py-1 rounded-md font-medium transition ${
+                      activeTab === 'RESEARCH'
+                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Research Feed ({researchCandidatesCount})
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('READY')}
+                    className={`px-3 py-1 rounded-md font-medium transition ${
+                      activeTab === 'READY'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Ready to Claim ({readyP0Opps.length})
+                  </button>
+                </div>
               </div>
 
               <Link
                 href="/opportunities"
-                className="text-xs text-emerald-400 hover:text-emerald-300 font-mono flex items-center gap-1"
+                className="text-xs text-cyan-400 hover:text-cyan-300 font-mono flex items-center gap-1"
               >
-                <span>View All ({opportunities.length})</span>
+                <span>Directory ({opportunities.length})</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
 
-            {readyP0Opps.length === 0 ? (
-              <div className="p-8 rounded-xl bg-slate-900/40 border border-slate-800 text-center space-y-2">
-                <div className="text-slate-400 text-sm">No P0/P1 opportunities in queue.</div>
-                <div className="text-xs text-slate-500 font-mono">
-                  Continuous 24/7 discovery worker is actively polling all source adapters...
+            {activeTab === 'RESEARCH' ? (
+              opportunities.length === 0 ? (
+                <div className="p-8 rounded-xl bg-slate-900/40 border border-slate-800 text-center space-y-2">
+                  <div className="text-slate-400 text-sm">No research candidates discovered yet.</div>
+                  <div className="text-xs text-slate-500 font-mono">
+                    24/7 background worker is actively scanning all 8 adapters...
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {opportunities.slice(0, 8).map((opp) => (
+                    <OpportunityCard
+                      key={opp.id}
+                      opportunity={opp}
+                      onClaim={handleClaim}
+                      onVerify={(targetOpp) => setSelectedHumanOpp(targetOpp)}
+                      isClaiming={isClaiming}
+                    />
+                  ))}
+                </div>
+              )
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {readyP0Opps.map((opp) => (
-                  <OpportunityCard
-                    key={opp.id}
-                    opportunity={opp}
-                    onClaim={handleClaim}
-                    onVerify={(targetOpp) => setSelectedHumanOpp(targetOpp)}
-                    isClaiming={isClaiming}
-                  />
-                ))}
-              </div>
+              readyP0Opps.length === 0 ? (
+                <div className="p-8 rounded-xl bg-slate-900/40 border border-slate-800 text-center space-y-2">
+                  <div className="text-amber-400 text-sm font-semibold">Zero Autonomous Claims Permitted</div>
+                  <div className="text-xs text-slate-400">
+                    Execution emergency stop and live execution locks are active. No opportunities are permitted into automated claim execution during research mode.
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {readyP0Opps.map((opp) => (
+                    <OpportunityCard
+                      key={opp.id}
+                      opportunity={opp}
+                      onClaim={handleClaim}
+                      onVerify={(targetOpp) => setSelectedHumanOpp(targetOpp)}
+                      isClaiming={isClaiming}
+                    />
+                  ))}
+                </div>
+              )
             )}
           </div>
 

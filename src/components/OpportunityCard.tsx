@@ -112,6 +112,10 @@ export function OpportunityCard({
               <Zap className="w-3.5 h-3.5" />
               <span>{isClaiming ? 'Claiming...' : 'Claim'}</span>
             </button>
+          ) : opp.status === 'RESEARCH_DISCOVERED' ? (
+            <span className="text-[10px] font-mono px-2 py-1 rounded bg-slate-900 text-cyan-400 border border-cyan-800/40">
+              Observation Only
+            </span>
           ) : null}
         </div>
       </div>

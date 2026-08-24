@@ -13,6 +13,11 @@ export function StatusBadge({ status, className = '' }: StatusBadgeProps) {
   let label = status.replace(/_/g, ' ');
 
   switch (status) {
+    case 'RESEARCH_DISCOVERED':
+      badgeStyle = 'bg-cyan-950/80 text-cyan-300 border-cyan-700/60 shadow-[0_0_10px_rgba(6,182,212,0.15)]';
+      Icon = Sparkles;
+      label = 'RESEARCH CANDIDATE';
+      break;
     case 'READY':
       badgeStyle = 'bg-emerald-950/80 text-emerald-300 border-emerald-700/60 shadow-[0_0_12px_rgba(16,185,129,0.2)]';
       Icon = Sparkles;

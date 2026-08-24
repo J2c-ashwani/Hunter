@@ -16,6 +16,7 @@ const CATEGORIES: { label: string; value: string }[] = [
 
 const STATUSES: { label: string; value: string }[] = [
   { label: 'All Statuses', value: '' },
+  { label: 'Research Discovered', value: 'RESEARCH_DISCOVERED' },
   { label: 'Ready to Claim', value: 'READY' },
   { label: 'Human Required', value: 'HUMAN_REQUIRED' },
   { label: 'Payout Confirmed', value: 'PAYOUT_CONFIRMED' },
