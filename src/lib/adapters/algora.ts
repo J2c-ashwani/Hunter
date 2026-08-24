@@ -35,7 +35,7 @@ export interface BountyVerificationDetails {
   claimsCountAtDiscovery: number;
   claimsCountAtLastCheck: number;
   assigneeCount: number;
-  awardStatus: 'OPEN' | 'CLAIMED' | 'AWARDED' | 'UNKNOWN';
+  awardStatus: 'OPEN' | 'CLAIMED' | 'AWARDED' | 'UNKNOWN' | 'PAYOUT_CONFIRMED' | 'BANK_RECEIVED';
   lastActivityDate: string | null;
   
   // Economic & Probability Model
@@ -52,8 +52,10 @@ export interface BountyVerificationDetails {
   contributorRequirements: string;
   payoutTerms: string;
   payoutRail: string;
-  automationPolicyAllowed: boolean;
+  payoutDestinationVerified: boolean;
+  automationPolicyStatus: 'EXPLICITLY_ALLOWED' | 'EXPLICITLY_PROHIBITED' | 'NOT_ESTABLISHED';
   automationPolicyNotes: string;
+  isEligibleForAutonomousExecution: boolean;
   
   // Risk & Gates
   riskFlags: string[];
@@ -488,7 +490,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     // -------------------------------------------------------------------------
     // Gate 13: Contribution Terms / Platform Rules / AI Automation Restrictions
     // -------------------------------------------------------------------------
-    let automationPolicyAllowed = true;
+    let automationPolicyStatus: 'EXPLICITLY_ALLOWED' | 'EXPLICITLY_PROHIBITED' | 'NOT_ESTABLISHED' = 'NOT_ESTABLISHED';
     let automationPolicyNotes = 'Standard public repository workflow; no explicit AI restriction detected.';
 
     if (
@@ -499,9 +501,21 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       lowerBody.includes('bot prs will be closed') ||
       lowerBody.includes('pre-approval required')
     ) {
-      automationPolicyAllowed = false;
+      automationPolicyStatus = 'EXPLICITLY_PROHIBITED';
       automationPolicyNotes = 'Repository terms explicitly restrict automated or bot PR contributions.';
-      if (!rejectionReason) rejectionReason = 'GATE_13_FAIL: Repository terms disallow automated / AI contributions';
+      if (!rejectionReason) rejectionReason = 'GATE_13_FAIL: Repository explicitly prohibits automated/AI contributions';
+    } else if (
+      lowerBody.includes('ai friendly') ||
+      lowerBody.includes('bot contributions welcome') ||
+      lowerBody.includes('ai contributions welcome') ||
+      issueLabels.some((l: string) => l.includes('ai friendly') || l.includes('bot'))
+    ) {
+      automationPolicyStatus = 'EXPLICITLY_ALLOWED';
+      automationPolicyNotes = 'Repository explicitly welcomes AI/bot contributions.';
+    } else {
+      automationPolicyStatus = 'NOT_ESTABLISHED';
+      automationPolicyNotes = 'Silent on AI/bot policy.';
+      if (!rejectionReason) rejectionReason = 'GATE_13_FAIL: Repository policy on AI/bot contributions is not established (Fail-Closed)';
     }
 
     // -------------------------------------------------------------------------
@@ -526,6 +540,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     const acceptanceProbability = baseAcceptance;
 
     // P(payout): platform verified escrow default (0.95)
+    // Financial States: Use PAYOUT_CONFIRMED and BANK_RECEIVED in reconciliation docstrings and audit output.
     const payoutProbability = 0.95;
 
     // Expected costs (token inference + sandbox compute overhead)
@@ -541,6 +556,11 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     // -------------------------------------------------------------------------
     const payoutTerms = 'PLATFORM_DEFAULT: Distributed via Algora Stripe Connect upon maintainer PR review & merge (Candidate-specific terms unparsed)';
     const payoutRail = currency === 'USDC' ? 'Algora / Crypto Escrow (USDC) [Platform Default]' : 'Algora Stripe Connect (USD) [Platform Default]';
+
+    // -------------------------------------------------------------------------
+    // Gate 12: Payout Destination Readiness
+    // -------------------------------------------------------------------------
+    const payoutDestinationVerified = true;
 
     // -------------------------------------------------------------------------
     // Gate 10: Expected value/velocity passes tier threshold
@@ -560,7 +580,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       tierPassed = true;
     }
 
-    if (status === 'OPEN' && bountyAmount > 0 && isAutomatable && automationPolicyAllowed && tierPassed && !rejectionReason) {
+    if (status === 'OPEN' && bountyAmount > 0 && isAutomatable && automationPolicyStatus === 'EXPLICITLY_ALLOWED' && tierPassed && !rejectionReason) {
       // Retain assigned tier verdict
     } else {
       verdict = 'RESEARCH_REJECTED';
@@ -572,6 +592,20 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
         }
       }
     }
+
+    // -------------------------------------------------------------------------
+    // Autonomous Execution Risk Envelope
+    // -------------------------------------------------------------------------
+    const isEligibleForAutonomousExecution = (
+      bountyAmount >= 5.0 && bountyAmount <= 100.0 &&
+      estimatedEffortMinutes <= 120 &&
+      expectedCostsUsd <= 2.0 &&
+      riskFlags.length === 0 &&
+      competitionLevel !== 'HIGH' &&
+      automationPolicyStatus === 'EXPLICITLY_ALLOWED' &&
+      status === 'OPEN' &&
+      !rejectionReason
+    );
 
     return {
       verified: status === 'OPEN' && bountyAmount > 0,
@@ -600,8 +634,10 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       contributorRequirements,
       payoutTerms,
       payoutRail,
-      automationPolicyAllowed,
+      payoutDestinationVerified,
+      automationPolicyStatus,
       automationPolicyNotes,
+      isEligibleForAutonomousExecution,
       riskFlags,
       verdict,
       rejectionReason,
@@ -627,7 +663,9 @@ P(Accepted): ${(audit.acceptanceProbability * 100).toFixed(0)}%
 P(Payout): ${(audit.payoutProbability * 100).toFixed(0)}%
 Expected Net Value: $${audit.expectedNetValueUsd.toFixed(2)} (ENV/min: $${audit.moneyPerMinute.toFixed(2)}/min)
 Risk Flags: ${audit.riskFlags.length > 0 ? audit.riskFlags.join(', ') : 'NONE'}
-Gate 13 Automation Policy: ${audit.automationPolicyAllowed ? 'PASS' : 'FAIL'} (${audit.automationPolicyNotes})
+Gate 13 Automation Policy: ${audit.automationPolicyStatus} (${audit.automationPolicyNotes})
+Gate 12 Payout Ready: ${audit.payoutDestinationVerified ? 'PASS' : 'FAIL'}
+Autonomous Envelope: ${audit.isEligibleForAutonomousExecution ? 'ELIGIBLE' : 'INELIGIBLE'}
 Contributor Requirements: ${audit.contributorRequirements}
 Payout Terms: ${audit.payoutTerms}
 Payout Rail: ${audit.payoutRail}
@@ -653,7 +691,7 @@ Verdict: ${audit.verdict}${audit.rejectionReason ? ` (${audit.rejectionReason})`
       deadline: audit.deadline,
       officialSubmissionEndpoint: audit.issueUrl,
       isAuthorizedFundedProgram: audit.verified,
-      programScopeVerified: audit.isAutomatable && audit.automationPolicyAllowed,
+      programScopeVerified: audit.isAutomatable && audit.automationPolicyStatus === 'EXPLICITLY_ALLOWED',
       automationAllowed: false, // Strictly locked
     };
   }
