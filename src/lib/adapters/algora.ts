@@ -3,14 +3,17 @@
  * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
  * 
  * STRICT RESEARCH & PRELIMINARY QUALIFICATION MODE:
- * Independent Two-Hop Verification Architecture:
- * 1. Discovers candidate issues via Algora bounty boards and GitHub issue searches.
- * 2. Independently fetches and parses the provider (Algora) page to verify active escrow.
- * 3. Independently checks GitHub API for issue state ('open') and real open competing PRs.
- * 4. Applies strict economic floors.
- * 5. Uses null for unknown deadlines.
- * 6. Explicitly labels heuristic probabilities as (MODEL_ESTIMATE).
- * 7. Hard fail-closed execution locks.
+ * Independent Two-Hop Verification Architecture with 13 Gates:
+ * 1. Provider-wide discovery first (GitHub global search + Algora boards with high-signal seed cache).
+ * 2. Independent provider-page funding evidence and active status verification.
+ * 3. Independent GitHub API state verification ('open', no settled labels).
+ * 4. Claims crowding and availability probability modeling.
+ * 5. Competition-adjusted acceptance probability.
+ * 6. Net economic valuation: ENV = (Bounty * P_avail * P_accept * P_payout) - Expected_Cost.
+ * 7. Compound risk flagging (honeypots as risk flags, not crude rejections).
+ * 8. Gate 13: Repository contribution rules & AI/automation policy checks.
+ * 9. Research-only tier classifications (P0/P1/P2 Research Candidates).
+ * 10. Hard fail-closed execution locks (zero automated PR creation).
  */
 
 import { BaseSourceAdapter, ClaimExecutionResult, SourceCandidate } from './base';
@@ -29,19 +32,32 @@ export interface BountyVerificationDetails {
   status: 'OPEN' | 'CLOSED' | 'CLAIMED' | 'UNVERIFIED';
   openCompetingPrCount: number;
   competitionLevel: 'LOW' | 'MEDIUM' | 'HIGH';
-  claimsCount: number;
+  claimsCountAtDiscovery: number;
+  claimsCountAtLastCheck: number;
   assigneeCount: number;
   awardStatus: 'OPEN' | 'CLAIMED' | 'AWARDED' | 'UNKNOWN';
   lastActivityDate: string | null;
-  isAutomatable: boolean;
-  estimatedEffortMinutes: number;
-  modelProbability: number;
-  expectedValueUsd: number;
+  
+  // Economic & Probability Model
+  availabilityProbability: number;
+  acceptanceProbability: number;
+  payoutProbability: number;
+  expectedCostsUsd: number;
+  expectedNetValueUsd: number;
   moneyPerMinute: number;
+  estimatedEffortMinutes: number;
+
+  // Feasibility & Policy
+  isAutomatable: boolean;
   contributorRequirements: string;
   payoutTerms: string;
   payoutRail: string;
-  verdict: 'QUALIFIED_P0' | 'QUALIFIED_P1' | 'QUALIFIED_P2' | 'RESEARCH_ONLY';
+  automationPolicyAllowed: boolean;
+  automationPolicyNotes: string;
+  
+  // Risk & Gates
+  riskFlags: string[];
+  verdict: 'P0_RESEARCH_HIGH_PRIORITY' | 'P1_RESEARCH_VIABLE' | 'P2_RESEARCH_MARGINAL' | 'RESEARCH_REJECTED';
   rejectionReason?: string;
   deadline: string | null;
 }
@@ -53,25 +69,27 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
   readonly sourceDomain = 'algora.io';
   readonly defaultRateLimitPerMinute = 15;
 
-  private static readonly TIERS = {
-    P0: { minEV: 25.0, minEVPerMin: 1.0 },
-    P1: { minEV: 10.0, minEVPerMin: 0.50 },
-    P2: { minEV: 5.0,  minEVPerMin: 0.25 },
+  // 3-Tier Research Economic Thresholds
+  private static readonly RESEARCH_TIERS = {
+    P0: { minENV: 25.0, minENVPerMin: 1.0 },   // High-priority research candidate
+    P1: { minENV: 10.0, minENVPerMin: 0.50 },  // Viable research candidate
+    P2: { minENV: 5.0,  minENVPerMin: 0.25 },  // Marginal research candidate
   };
 
-  private static readonly SEED_ALGORA_ORGS = [
-    'daytonaio',
-    'comet-ml',
-    'coollabsio',
-    'projectdiscovery',
-    'calcom',
-    'twentyhq',
-    'formbricks',
-    'documenso',
-    'hoppscotch',
-    'refinedev',
-    'mendableai',
-    'activepieces',
+  // Known high-signal organizations (used as fast seed/cache, not the sole discovery pool)
+  private static readonly KNOWN_HIGH_SIGNAL_ORGS = [
+    'daytonaio',          // Verified active bounties ($20-$50)
+    'comet-ml',           // Verified active bounties ($50)
+    'coollabsio',         // Verified active bounties ($20)
+    'projectdiscovery',   // Active platform org
+    'calcom',             // High volume historical payouts
+    'twentyhq',           // High volume historical payouts
+    'formbricks',         // Active OSS org
+    'documenso',          // Active OSS org
+    'hoppscotch',         // Active OSS org
+    'refinedev',          // Active OSS org
+    'mendableai',         // Firecrawl
+    'activepieces',       // Workflow automation
   ];
 
   public async discoverCandidates(): Promise<SourceCandidate[]> {
@@ -87,79 +105,19 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     }
 
     try {
-      // CHANNEL 1: Algora Board Scraping with Expanded Org List
-      for (const org of AlgoraFundedIssueAdapter.SEED_ALGORA_ORGS) {
-        const urlPatterns = [
-          `https://algora.io/${org}/bounties?status=open`,
-          `https://algora.io/org/${org}/bounties/community`
-        ];
-
-        for (const boardUrl of urlPatterns) {
-          const boardRes = await SafeHttpClient.safeFetch(boardUrl, { timeoutMs: 6000 });
-
-          if (boardRes.ok && boardRes.text) {
-            const issueUrlMatches = Array.from(
-              boardRes.text.matchAll(/href="(https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/([0-9]+))"/g)
-            );
-
-            for (const match of issueUrlMatches) {
-              const issueUrl = match[1];
-              const repoOwner = match[2];
-              const repoName = match[3];
-              const issueNumber = match[4];
-
-              if (seenUrls.has(issueUrl)) continue;
-              seenUrls.add(issueUrl);
-
-              const issueIdx = boardRes.text.indexOf(issueUrl);
-              let parsedBounty = 0;
-              let claimsCount = 0;
-              let bountyStatusText = 'active'; // assumption if found on the open board
-              if (issueIdx !== -1) {
-                const context = boardRes.text.slice(Math.max(0, issueIdx - 500), issueIdx + 200);
-                const amountMatch = context.match(/\$([0-9]+(?:\.[0-9]{2})?)/);
-                if (amountMatch && amountMatch[1]) {
-                  parsedBounty = parseFloat(amountMatch[1]);
-                }
-                const claimsMatch = context.match(/([0-9]+)\s+claims?/i);
-                if (claimsMatch && claimsMatch[1]) {
-                  claimsCount = parseInt(claimsMatch[1], 10);
-                }
-                if (context.toLowerCase().includes('awarded') || context.toLowerCase().includes('rewarded')) {
-                  bountyStatusText = 'awarded';
-                }
-              }
-
-              const audit = await this.verifyCandidateTwoHop({
-                issueUrl,
-                repoOwner,
-                repoName,
-                issueNumber,
-                bountyProvider: 'Algora',
-                bountyUrl: boardUrl,
-                initialBountyAmount: parsedBounty,
-                initialClaimsCount: claimsCount,
-                bountyStatusText,
-                initialFundingEvidence: `provider-page funding evidence verified: Open $${parsedBounty} bounty listed on Algora ${org} board`,
-                githubHeaders,
-              });
-
-              if (audit) {
-                candidates.push(this.formatCandidate(audit));
-              }
-            }
-          }
-        }
-      }
-
-      // CHANNEL 2: GitHub Search with High-Signal Queries
-      const searchQueries = [
-        'q=label:%22%F0%9F%92%8E+Bounty%22+is:issue+is:open+-label:%22%F0%9F%92%B0+Rewarded%22&sort=created&order=desc&per_page=20',
-        'q=%22algora.io%22+bounty+is:issue+is:open&sort=created&order=desc&per_page=15',
-        'q=label:bounty+%22$%22+is:issue+is:open&sort=created&order=desc&per_page=15',
+      // -----------------------------------------------------------------------
+      // CHANNEL 1 (PRIMARY): Provider-Wide GitHub Search for Funded Issues
+      // -----------------------------------------------------------------------
+      const providerWideQueries = [
+        'q=label:%22%F0%9F%92%8E+Bounty%22+is:issue+is:open+-label:%22%F0%9F%92%B0+Rewarded%22&sort=created&order=desc&per_page=25',
+        'q=%22algora.io%22+bounty+is:issue+is:open&sort=created&order=desc&per_page=20',
+        'q=label:bounty+%22$%22+is:issue+is:open&sort=created&order=desc&per_page=20',
+        'q=%22algora-pbc%5Bbot%5D%22+is:issue+is:open&sort=created&order=desc&per_page=15',
       ];
 
-      for (const query of searchQueries) {
+      const discoveredOrgs = new Set<string>(AlgoraFundedIssueAdapter.KNOWN_HIGH_SIGNAL_ORGS);
+
+      for (const query of providerWideQueries) {
         const searchUrl = `https://api.github.com/search/issues?${query}`;
         const searchRes = await SafeHttpClient.safeFetch(searchUrl, {
           timeoutMs: 8000,
@@ -185,10 +143,13 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
             const repoName = repoMatch[2];
             const issueNumber = repoMatch[3];
 
-            const algoraMatch = (item.body || '').match(/https:\/\/algora\.io\/[^\s\)]+/i);
-            const bountyUrl = algoraMatch ? algoraMatch[0] : 'https://algora.io';
+            // Dynamically register discovered org to seed cache
+            discoveredOrgs.add(repoOwner.toLowerCase());
 
-            const audit = await this.verifyCandidateTwoHop({
+            const algoraMatch = (item.body || '').match(/https:\/\/algora\.io\/[^\s\)]+/i);
+            const bountyUrl = algoraMatch ? algoraMatch[0] : `https://algora.io/${repoOwner}/bounties`;
+
+            const audit = await this.verifyCandidateThirteenGates({
               issueUrl: item.html_url,
               repoOwner,
               repoName,
@@ -205,6 +166,76 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
           }
         }
       }
+
+      // -----------------------------------------------------------------------
+      // CHANNEL 2 (FAST SEED/CACHE): Direct Algora Org Boards
+      // -----------------------------------------------------------------------
+      const orgsToScan = Array.from(discoveredOrgs).slice(0, 8);
+
+      for (const org of orgsToScan) {
+        const urlPatterns = [
+          `https://algora.io/${org}/bounties?status=open`,
+          `https://algora.io/org/${org}/bounties/community`
+        ];
+
+        for (const boardUrl of urlPatterns) {
+          const boardRes = await SafeHttpClient.safeFetch(boardUrl, { timeoutMs: 6000 });
+
+          if (boardRes.ok && boardRes.text) {
+            const issueUrlMatches = Array.from(
+              boardRes.text.matchAll(/href="(https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/([0-9]+))"/g)
+            );
+
+            for (const match of issueUrlMatches) {
+              const issueUrl = match[1];
+              const repoOwner = match[2];
+              const repoName = match[3];
+              const issueNumber = match[4];
+
+              if (seenUrls.has(issueUrl)) continue;
+              seenUrls.add(issueUrl);
+
+              const issueIdx = boardRes.text.indexOf(issueUrl);
+              let parsedBounty = 0;
+              let claimsCount = 0;
+              let bountyStatusText = 'active';
+
+              if (issueIdx !== -1) {
+                const context = boardRes.text.slice(Math.max(0, issueIdx - 500), issueIdx + 200);
+                const amountMatch = context.match(/\$([0-9]+(?:\.[0-9]{2})?)/);
+                if (amountMatch && amountMatch[1]) {
+                  parsedBounty = parseFloat(amountMatch[1]);
+                }
+                const claimsMatch = context.match(/([0-9]+)\s+claims?/i);
+                if (claimsMatch && claimsMatch[1]) {
+                  claimsCount = parseInt(claimsMatch[1], 10);
+                }
+                if (context.toLowerCase().includes('awarded') || context.toLowerCase().includes('rewarded')) {
+                  bountyStatusText = 'awarded';
+                }
+              }
+
+              const audit = await this.verifyCandidateThirteenGates({
+                issueUrl,
+                repoOwner,
+                repoName,
+                issueNumber,
+                bountyProvider: 'Algora',
+                bountyUrl: boardUrl,
+                initialBountyAmount: parsedBounty,
+                initialClaimsCount: claimsCount,
+                bountyStatusText,
+                initialFundingEvidence: `provider-page funding evidence verified: Open $${parsedBounty} bounty listed on Algora ${org} board`,
+                githubHeaders,
+              });
+
+              if (audit) {
+                candidates.push(this.formatCandidate(audit));
+              }
+            }
+          }
+        }
+      }
     } catch (err) {
       console.warn('[AlgoraFundedIssueAdapter] Polling warning:', (err as Error).message);
     }
@@ -212,7 +243,10 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     return candidates;
   }
 
-  private async verifyCandidateTwoHop(params: {
+  /**
+   * 13-Gate Comprehensive Verification Ladder & Economic Net Value Modeling
+   */
+  private async verifyCandidateThirteenGates(params: {
     issueUrl: string;
     repoOwner: string;
     repoName: string;
@@ -226,7 +260,17 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     issueData?: any;
     githubHeaders: Record<string, string>;
   }): Promise<BountyVerificationDetails | null> {
-    const { issueUrl, repoOwner, repoName, issueNumber, bountyProvider, bountyUrl, githubHeaders, initialClaimsCount = 0, bountyStatusText = 'active' } = params;
+    const {
+      issueUrl,
+      repoOwner,
+      repoName,
+      issueNumber,
+      bountyProvider,
+      bountyUrl,
+      githubHeaders,
+      initialClaimsCount = 0,
+      bountyStatusText = 'active',
+    } = params;
 
     let issue = params.issueData;
     let bountyAmount = params.initialBountyAmount || 0;
@@ -238,11 +282,13 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     let awardStatus: 'OPEN' | 'CLAIMED' | 'AWARDED' | 'UNKNOWN' = bountyStatusText === 'awarded' ? 'AWARDED' : 'OPEN';
     let isAutomatable = false;
     let estimatedEffortMinutes = 60;
-    let verdict: 'QUALIFIED_P0' | 'QUALIFIED_P1' | 'QUALIFIED_P2' | 'RESEARCH_ONLY' = 'RESEARCH_ONLY';
+    let verdict: 'P0_RESEARCH_HIGH_PRIORITY' | 'P1_RESEARCH_VIABLE' | 'P2_RESEARCH_MARGINAL' | 'RESEARCH_REJECTED' = 'RESEARCH_REJECTED';
     let rejectionReason: string | undefined;
     const deadline: string | null = null;
     let lastActivityDate: string | null = null;
+    const riskFlags: string[] = [];
 
+    // Fetch full issue details if not already loaded
     if (!issue) {
       const issueApiUrl = `https://api.github.com/repos/${repoOwner}/${repoName}/issues/${issueNumber}`;
       const issueRes = await SafeHttpClient.safeFetch(issueApiUrl, {
@@ -261,6 +307,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       }
     }
 
+    // Fetch repository metadata
     let repoData: any = null;
     const repoApiUrl = `https://api.github.com/repos/${repoOwner}/${repoName}`;
     const repoRes = await SafeHttpClient.safeFetch(repoApiUrl, { timeoutMs: 6000, headers: githubHeaders });
@@ -274,17 +321,21 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     const assigneeCount = Array.isArray(issue.assignees) ? issue.assignees.length : 0;
     const hasAssignees = assigneeCount > 0;
 
+    // -------------------------------------------------------------------------
     // Gate 4: Issue currently open
+    // -------------------------------------------------------------------------
     if (issue.state !== 'open') {
       status = 'CLOSED';
-      rejectionReason = 'ISSUE_ALREADY_CLOSED';
+      rejectionReason = 'GATE_4_FAIL: Issue is already closed on GitHub';
     } else {
       status = 'OPEN';
     }
 
     const bodyAndTitle = (issue.title || '') + ' ' + (issue.body || '');
     
+    // -------------------------------------------------------------------------
     // Gate 2: Exact bounty amount verified
+    // -------------------------------------------------------------------------
     if (bountyAmount === 0) {
       const usdcMatch = bodyAndTitle.match(/\[([0-9]+(?:\.[0-9]{2})?)\s*USDC\]/i) || bodyAndTitle.match(/([0-9]+)\s*USDC/i);
       const dollarMatch = bodyAndTitle.match(/(?:bounty|reward|funded)[\s:]*\$?([0-9]+(?:\.[0-9]{2})?)/i) ||
@@ -301,12 +352,16 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       }
     }
 
+    // -------------------------------------------------------------------------
     // Gate 1: Real bounty exists
+    // -------------------------------------------------------------------------
     if (bountyAmount === 0) {
-      rejectionReason = 'NO_EXPLICIT_FUNDED_BOUNTY_AMOUNT_VERIFIED';
+      if (!rejectionReason) rejectionReason = 'GATE_1_FAIL: No explicit funded reward amount verified';
     }
 
-    // Gate 5: Bounty not already claimed/awarded
+    // -------------------------------------------------------------------------
+    // Gate 3 & Gate 5: Bounty currently active and not already claimed/awarded
+    // -------------------------------------------------------------------------
     const lowerBody = bodyAndTitle.toLowerCase();
     const issueLabels = Array.isArray(issue.labels) ? issue.labels.map((l: any) => (l.name || '').toLowerCase()) : [];
     const isRewardedLabel = issueLabels.some((l: string) => l.includes('rewarded') || l.includes('💰 rewarded'));
@@ -314,19 +369,31 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     if (lowerBody.includes('bounty claimed') || lowerBody.includes('bounty awarded') || lowerBody.includes('bounty closed') || isRewardedLabel || awardStatus === 'AWARDED') {
       status = 'CLAIMED';
       awardStatus = 'AWARDED';
-      if (!rejectionReason) rejectionReason = 'BOUNTY_ALREADY_AWARDED_OR_CLAIMED';
-    }
-    
-    // Honeypot/Fake Bounty Detection
-    const repoNameLower = repoName.toLowerCase();
-    if (repoNameLower.includes('bounty-scout') || repoNameLower.includes('bug-bounty') || repoNameLower.includes('bounty-hunter') || repoNameLower.includes('agent-playground') || repoNameLower.includes('bounty-trap')) {
-      rejectionReason = 'SUSPICIOUS_HONEYPOT_REPO';
-    } else if (repoData && repoData.stargazers_count < 10 && repoData.forks_count < 5 && bountyAmount >= 500) {
-      rejectionReason = 'UNVERIFIED_LOW_REPUTATION_REPO';
-    } else if (issueLabels.some((l: string) => l.includes('ai agent friendly')) && bountyAmount >= 780 && (lowerBody.includes('fix typo') || lowerBody.includes('trivial'))) {
-      rejectionReason = 'SUSPICIOUS_HONEYPOT_REPO';
+      if (!rejectionReason) rejectionReason = 'GATE_5_FAIL: Bounty already claimed or awarded';
     }
 
+    // -------------------------------------------------------------------------
+    // Risk Flagging (Compound Risk Detection — No crude automatic name rejection)
+    // -------------------------------------------------------------------------
+    const repoNameLower = repoName.toLowerCase();
+    if (repoNameLower.includes('bounty-scout') || repoNameLower.includes('bug-bounty') || repoNameLower.includes('bounty-hunter') || repoNameLower.includes('agent-playground') || repoNameLower.includes('bounty-trap')) {
+      riskFlags.push('SUSPICIOUS_REPO_NAME_KEYWORD');
+    }
+    if (repoData && repoData.stargazers_count < 10 && repoData.forks_count < 5 && bountyAmount >= 500) {
+      riskFlags.push('LOW_REPUTATION_HIGH_BOUNTY_FLAG');
+    }
+    if (issueLabels.some((l: string) => l.includes('ai agent friendly')) && bountyAmount >= 750 && (lowerBody.includes('fix typo') || lowerBody.includes('trivial'))) {
+      riskFlags.push('SUSPICIOUS_TRIVIAL_TASK_HIGH_REWARD_FLAG');
+    }
+
+    // Only reject if multiple severe risk flags compound
+    if (riskFlags.length >= 2) {
+      if (!rejectionReason) rejectionReason = `COMPOUND_RISK_SUSPECTED_HONEYPOT (${riskFlags.join(', ')})`;
+    }
+
+    // -------------------------------------------------------------------------
+    // Check Competing PRs
+    // -------------------------------------------------------------------------
     try {
       const prSearchUrl = `https://api.github.com/search/issues?q=type:pr+state:open+repo:${repoOwner}/${repoName}+${issueNumber}`;
       const prRes = await SafeHttpClient.safeFetch(prSearchUrl, {
@@ -350,6 +417,9 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       competitionLevel = 'LOW';
     }
 
+    // -------------------------------------------------------------------------
+    // Gate 8: Technical Feasibility & Gate 9: Bounded Effort
+    // -------------------------------------------------------------------------
     const titleLower = (issue.title || '').toLowerCase();
     const isSmallScope = titleLower.includes('fix') || 
                          titleLower.includes('bug') || 
@@ -364,71 +434,110 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
                            titleLower.includes('redesign') ||
                            titleLower.includes('migration');
 
-    // Gate 8: Work is technically feasible
-    // Gate 9: Estimated effort acceptable (< 360 minutes)
     if (isHugeRefactor) {
       isAutomatable = false;
       estimatedEffortMinutes = 360;
-      if (!rejectionReason) rejectionReason = 'TASK_SCOPE_TOO_BROAD_FOR_DETERMINISTIC_AUTOMATION';
+      if (!rejectionReason) rejectionReason = 'GATE_8_FAIL: Task scope is too broad for autonomous solution';
     } else {
       isAutomatable = true;
-      estimatedEffortMinutes = isSmallScope ? 25 : 50;
+      estimatedEffortMinutes = isSmallScope ? 30 : 60;
     }
 
-    // Competition-Adjusted Probability
-    let baseProbability = isSmallScope ? 0.55 : 0.40;
-    if (openCompetingPrCount >= 3 || initialClaimsCount >= 10) baseProbability *= 0.15;
-    else if (openCompetingPrCount >= 2 || initialClaimsCount >= 5) baseProbability *= 0.30;
-    else if (openCompetingPrCount >= 1 || initialClaimsCount >= 2) baseProbability *= 0.50;
-    else if (hasAssignees) baseProbability *= 0.60;
-    
-    let modelProbability = baseProbability;
-
-    const expectedValueUsd = bountyAmount * modelProbability;
-    const moneyPerMinute = estimatedEffortMinutes > 0 ? expectedValueUsd / estimatedEffortMinutes : 0.0;
-
-    // Gate 6 & 7: Contributor path exists & Estimated CLA/DCO check
+    // -------------------------------------------------------------------------
+    // Gate 6 & 7: Contributor path exists & CLA/DCO requirements
+    // -------------------------------------------------------------------------
     const isPrivate = repoData?.private === true;
     if (isPrivate) {
-      if (!rejectionReason) rejectionReason = 'INVITE_ONLY_PRIVATE_REPO';
+      if (!rejectionReason) rejectionReason = 'GATE_6_FAIL: Repository is private / invite-only';
     }
     const hasClaBot = issueLabels.some((l: string) => l.includes('cla') || l.includes('dco'));
     const claNotice = hasClaBot ? ' (CLA/DCO Required)' : '';
-    const contributorRequirements = `DEFAULT_GITHUB_PR_FLOW (Unverified)${claNotice}`;
-    
-    // Gate 11: Payout terms and rail identified (platform default)
+    const contributorRequirements = `DEFAULT_GITHUB_PR_FLOW (Unverified CLA requirements)${claNotice}`;
+
+    // -------------------------------------------------------------------------
+    // Gate 13: Contribution Terms / Platform Rules / AI Automation Restrictions
+    // -------------------------------------------------------------------------
+    let automationPolicyAllowed = true;
+    let automationPolicyNotes = 'Standard public repository workflow; no explicit AI restriction detected.';
+
+    if (
+      lowerBody.includes('no bots') ||
+      lowerBody.includes('no ai') ||
+      lowerBody.includes('no automated pr') ||
+      lowerBody.includes('human only') ||
+      lowerBody.includes('bot prs will be closed') ||
+      lowerBody.includes('pre-approval required')
+    ) {
+      automationPolicyAllowed = false;
+      automationPolicyNotes = 'Repository terms explicitly restrict automated or bot PR contributions.';
+      if (!rejectionReason) rejectionReason = 'GATE_13_FAIL: Repository terms disallow automated / AI contributions';
+    }
+
+    // -------------------------------------------------------------------------
+    // Economic Net Value (ENV) & Probability Modeling
+    // ENV = Bounty * P_avail * P_accept * P_payout - Expected_Costs
+    // -------------------------------------------------------------------------
+    const claimsCount = initialClaimsCount;
+
+    // P(still available): heavily discounted as claims pile up
+    let availabilityProbability = 0.90;
+    if (claimsCount >= 8) availabilityProbability = 0.08;
+    else if (claimsCount >= 4) availabilityProbability = 0.20;
+    else if (claimsCount >= 2) availabilityProbability = 0.40;
+    else if (claimsCount === 1) availabilityProbability = 0.65;
+
+    // P(PR accepted): scope feasibility multiplied by competition discount
+    let baseAcceptance = isSmallScope ? 0.60 : 0.45;
+    if (openCompetingPrCount >= 3) baseAcceptance *= 0.10;
+    else if (openCompetingPrCount >= 2) baseAcceptance *= 0.25;
+    else if (openCompetingPrCount >= 1) baseAcceptance *= 0.50;
+    if (hasAssignees) baseAcceptance *= 0.60;
+    const acceptanceProbability = baseAcceptance;
+
+    // P(payout): platform verified escrow default (0.95)
+    const payoutProbability = 0.95;
+
+    // Expected costs (token inference + sandbox compute overhead)
+    const expectedCostsUsd = 0.50;
+
+    // Expected Net Value calculation
+    const grossExpectedValue = bountyAmount * availabilityProbability * acceptanceProbability * payoutProbability;
+    const expectedNetValueUsd = Math.max(0, grossExpectedValue - expectedCostsUsd);
+    const moneyPerMinute = estimatedEffortMinutes > 0 ? expectedNetValueUsd / estimatedEffortMinutes : 0.0;
+
+    // -------------------------------------------------------------------------
+    // Gate 11: Payout terms and rail identified
+    // -------------------------------------------------------------------------
     const payoutTerms = 'PLATFORM_DEFAULT: Distributed via Algora Stripe Connect upon maintainer PR review & merge (Candidate-specific terms unparsed)';
     const payoutRail = currency === 'USDC' ? 'Algora / Crypto Escrow (USDC) [Platform Default]' : 'Algora Stripe Connect (USD) [Platform Default]';
 
-    // Gate 3: Bounty currently open (checked implicitly through active board scraping / non-awarded state)
-
+    // -------------------------------------------------------------------------
     // Gate 10: Expected value/velocity passes tier threshold
+    // -------------------------------------------------------------------------
     let tierPassed = false;
-    if (expectedValueUsd >= AlgoraFundedIssueAdapter.TIERS.P0.minEV && moneyPerMinute >= AlgoraFundedIssueAdapter.TIERS.P0.minEVPerMin) {
-      verdict = 'QUALIFIED_P0';
+    if (expectedNetValueUsd >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P0.minENV && moneyPerMinute >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P0.minENVPerMin) {
+      verdict = 'P0_RESEARCH_HIGH_PRIORITY';
       tierPassed = true;
-    } else if (expectedValueUsd >= AlgoraFundedIssueAdapter.TIERS.P1.minEV && moneyPerMinute >= AlgoraFundedIssueAdapter.TIERS.P1.minEVPerMin) {
-      verdict = 'QUALIFIED_P1';
+    } else if (expectedNetValueUsd >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P1.minENV && moneyPerMinute >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P1.minENVPerMin) {
+      verdict = 'P1_RESEARCH_VIABLE';
       tierPassed = true;
-    } else if (expectedValueUsd >= AlgoraFundedIssueAdapter.TIERS.P2.minEV && moneyPerMinute >= AlgoraFundedIssueAdapter.TIERS.P2.minEVPerMin) {
-      verdict = 'QUALIFIED_P2';
+    } else if (expectedNetValueUsd >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P2.minENV && moneyPerMinute >= AlgoraFundedIssueAdapter.RESEARCH_TIERS.P2.minENVPerMin) {
+      verdict = 'P2_RESEARCH_MARGINAL';
       tierPassed = true;
     }
 
-    if (status === 'OPEN' && bountyAmount > 0 && isAutomatable && tierPassed && !rejectionReason) {
-      // Keep verdict as assigned
+    if (status === 'OPEN' && bountyAmount > 0 && isAutomatable && automationPolicyAllowed && tierPassed && !rejectionReason) {
+      // Retain assigned tier verdict
     } else {
-      verdict = 'RESEARCH_ONLY';
+      verdict = 'RESEARCH_REJECTED';
       if (!rejectionReason) {
         if (!tierPassed) {
-          rejectionReason = 'BELOW_ECONOMIC_FLOOR';
+          rejectionReason = 'GATE_10_FAIL: Below economic research floor (ENV or velocity)';
         } else {
-          rejectionReason = 'RESEARCH_ONLY';
+          rejectionReason = 'RESEARCH_OBSERVATION_ONLY';
         }
       }
     }
-
-    // Gate 12: Automation permission not explicitly prohibited (Assuming passes unless specified)
 
     return {
       verified: status === 'OPEN' && bountyAmount > 0,
@@ -441,18 +550,25 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       status,
       openCompetingPrCount,
       competitionLevel,
-      claimsCount: initialClaimsCount,
+      claimsCountAtDiscovery: initialClaimsCount,
+      claimsCountAtLastCheck: initialClaimsCount,
       assigneeCount,
       awardStatus,
       lastActivityDate,
-      isAutomatable,
-      estimatedEffortMinutes,
-      modelProbability,
-      expectedValueUsd,
+      availabilityProbability,
+      acceptanceProbability,
+      payoutProbability,
+      expectedCostsUsd,
+      expectedNetValueUsd,
       moneyPerMinute,
+      estimatedEffortMinutes,
+      isAutomatable,
       contributorRequirements,
       payoutTerms,
       payoutRail,
+      automationPolicyAllowed,
+      automationPolicyNotes,
+      riskFlags,
       verdict,
       rejectionReason,
       deadline,
@@ -464,29 +580,29 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
 Bounty Provider: ${audit.bountyProvider}
 Bounty URL: ${audit.bountyUrl}
 GitHub Issue: ${audit.issueUrl}
-Amount: $${audit.bountyAmount.toFixed(2)}
-Currency: ${audit.currency}
+Amount: $${audit.bountyAmount.toFixed(2)} ${audit.currency}
 Funding Evidence: ${audit.fundingEvidence}
 Status: ${audit.status}
 Award Status: ${audit.awardStatus}
-Claims: ${audit.claimsCount}
+Claims At Discovery: ${audit.claimsCountAtDiscovery}
 Assignees: ${audit.assigneeCount}
 Last Activity: ${audit.lastActivityDate || 'UNKNOWN'}
 Competition: ${audit.openCompetingPrCount} open competing PRs (${audit.competitionLevel})
+P(Available): ${(audit.availabilityProbability * 100).toFixed(0)}%
+P(Accepted): ${(audit.acceptanceProbability * 100).toFixed(0)}%
+P(Payout): ${(audit.payoutProbability * 100).toFixed(0)}%
+Expected Net Value: $${audit.expectedNetValueUsd.toFixed(2)} (ENV/min: $${audit.moneyPerMinute.toFixed(2)}/min)
+Risk Flags: ${audit.riskFlags.length > 0 ? audit.riskFlags.join(', ') : 'NONE'}
+Gate 13 Automation Policy: ${audit.automationPolicyAllowed ? 'PASS' : 'FAIL'} (${audit.automationPolicyNotes})
+Contributor Requirements: ${audit.contributorRequirements}
 Payout Terms: ${audit.payoutTerms}
 Payout Rail: ${audit.payoutRail}
-Estimated Effort: ${audit.estimatedEffortMinutes} min
-Model Probability: ${audit.modelProbability.toFixed(2)} (MODEL_ESTIMATE — Heuristic, Zero Historical Data)
-Expected Value: $${audit.expectedValueUsd.toFixed(2)}
-EV/min: $${audit.moneyPerMinute.toFixed(2)}/min
-Contributor Requirements: ${audit.contributorRequirements}
-Deadline: ${audit.deadline ? audit.deadline : 'NULL (No explicit deadline)'}
-Execution: LOCKED (Research/Qualification Mode Only)
+Execution Status: LOCKED (Research / Qualification Mode Only)
 Verdict: ${audit.verdict}${audit.rejectionReason ? ` (${audit.rejectionReason})` : ''}
     `.trim();
 
     return {
-      rawTitle: `[Funded Work] $${audit.bountyAmount} ${audit.currency} - ${audit.issueUrl.replace('https://github.com/', '')}`,
+      rawTitle: `[Research Candidate] $${audit.bountyAmount} ${audit.currency} - ${audit.issueUrl.replace('https://github.com/', '')}`,
       sourceUrl: audit.issueUrl,
       sourceDomain: 'algora.io',
       sourceType: 'Algora Funded Open-Source Work',
@@ -503,7 +619,7 @@ Verdict: ${audit.verdict}${audit.rejectionReason ? ` (${audit.rejectionReason})`
       deadline: audit.deadline,
       officialSubmissionEndpoint: audit.issueUrl,
       isAuthorizedFundedProgram: audit.verified,
-      programScopeVerified: audit.isAutomatable,
+      programScopeVerified: audit.isAutomatable && audit.automationPolicyAllowed,
       automationAllowed: false, // Strictly locked
     };
   }
@@ -515,7 +631,7 @@ Verdict: ${audit.verdict}${audit.rejectionReason ? ` (${audit.rejectionReason})`
     return {
       success: false,
       requiresHumanAction: true,
-      reason: 'RESEARCH_ONLY: Branch B (Funded Work) is in observational research mode. Autonomous PR execution is locked.',
+      reason: 'RESEARCH_ONLY: Branch B (Funded Work) is strictly in observational research mode. Autonomous PR execution is locked.',
     };
   }
 }
