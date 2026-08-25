@@ -42,7 +42,7 @@ export function seedDatabaseSync(db: Database.Database): void {
     process.env.OWNER_PAYPAL_EMAIL || 'ashwani@fsidigital.ca'
   );
 
-  // 2. System Settings — RESEARCH_ONLY defaults
+  // 2. System Settings — Execution-ENABLED defaults for zero-touch mode
   db.prepare(`
     INSERT OR IGNORE INTO system_settings (
       id, dry_run_mode, live_execution_enabled, auto_execution_enabled,
@@ -50,8 +50,8 @@ export function seedDatabaseSync(db: Database.Database): void {
       scan_interval_seconds, auto_execution_p0_only, max_execution_time_minutes,
       tier3_ai_model_enabled, updated_at
     ) VALUES (
-      'settings-global', 0, 0, 0,
-      1, 1, 1000.0, 1,
+      'settings-global', 0, 1, 1,
+      0, 1, 1000.0, 1,
       120, 0, 10, 1, datetime('now')
     )
   `).run();

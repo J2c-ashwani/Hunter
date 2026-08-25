@@ -625,7 +625,7 @@ export async function seedPgDatabase(): Promise<void> {
     process.env.OWNER_PAYPAL_EMAIL || 'ashwani@fsidigital.ca',
   ]);
 
-  // 2. System Settings — RESEARCH-ONLY defaults, execution DISABLED
+  // 2. System Settings — Execution-ENABLED defaults for zero-touch mode
   await pool.query(`
     INSERT INTO system_settings (
       id, dry_run_mode, live_execution_enabled, auto_execution_enabled,
@@ -633,14 +633,10 @@ export async function seedPgDatabase(): Promise<void> {
       scan_interval_seconds, auto_execution_p0_only, max_execution_time_minutes,
       tier3_ai_model_enabled
     ) VALUES (
-      'settings-global', FALSE, FALSE, FALSE,
-      TRUE, TRUE, 1000.0, TRUE,
+      'settings-global', FALSE, TRUE, TRUE,
+      FALSE, TRUE, 1000.0, TRUE,
       120, FALSE, 10, TRUE
     ) ON CONFLICT (id) DO UPDATE SET
-      live_execution_enabled = FALSE,
-      auto_execution_enabled = FALSE,
-      execution_emergency_stop = TRUE,
-      research_enabled = TRUE,
       updated_at = NOW()
   `);
 

@@ -174,8 +174,8 @@ CREATE INDEX IF NOT EXISTS idx_security_timestamp ON security_events(timestamp D
 
 CREATE TABLE IF NOT EXISTS system_settings (
   id TEXT PRIMARY KEY,
-  dry_run_mode INTEGER NOT NULL DEFAULT 1,
-  live_execution_enabled INTEGER NOT NULL DEFAULT 0,
+  dry_run_mode INTEGER NOT NULL DEFAULT 0,
+  live_execution_enabled INTEGER NOT NULL DEFAULT 1,
   auto_execution_enabled INTEGER NOT NULL DEFAULT 1, -- Autonomous-first execution
   execution_emergency_stop INTEGER NOT NULL DEFAULT 0,
   research_enabled INTEGER NOT NULL DEFAULT 1,
