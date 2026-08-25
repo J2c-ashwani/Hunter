@@ -11,6 +11,7 @@ import { MicroTaskAdapter } from '../adapters/microtask';
 import { CompetitionAdapter } from '../adapters/competition';
 import { LiveSecurityBountyAdapter, LiveSettlementPublicAdapter } from '../adapters/live-sources';
 import { AlgoraFundedIssueAdapter } from '../adapters/algora';
+import { MultiPlatformBountyAdapter } from '../adapters/multi-platform';
 import { VerificationEngine } from '../engine/verification';
 import { EligibilityEngine } from '../engine/eligibility';
 import { ScoringEngine } from '../engine/scoring';
@@ -28,6 +29,7 @@ export class DiscoveryWorker {
     new LiveSecurityBountyAdapter(),
     new LiveSettlementPublicAdapter(),
     new AlgoraFundedIssueAdapter(),
+    new MultiPlatformBountyAdapter(),
   ];
 
   public async runDiscoveryCycle(): Promise<{
