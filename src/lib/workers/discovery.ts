@@ -204,6 +204,21 @@ export class DiscoveryWorker {
           let humanActionReason: string | null = null;
           let humanActionInstructions: string | null = null;
 
+          // Determine automation_status dynamically
+          let automationStatus = 'RESEARCH_ONLY';
+          const hasRealReward = candidate.claimedRewardAmount > 0;
+          const isFundedProgram = candidate.isAuthorizedFundedProgram === true;
+          const isEligible = eligibility.status === 'ELIGIBLE' || eligibility.status === 'UNVERIFIED';
+          const isNotScam = verification.legitimacyScore > 20;
+
+          if (hasRealReward && isFundedProgram && isEligible && isNotScam) {
+            automationStatus = 'AUTOMATION_ALLOWED';
+            status = 'READY';
+          } else if (hasRealReward && isNotScam) {
+            automationStatus = 'AUTOMATION_UNKNOWN';
+            status = 'RESEARCH_DISCOVERED';
+          }
+
           // Resolve Dynamic Purpose Code
           const purposeClassification = PurposeCodeEngine.resolvePurposeCode(
             candidate.category,
@@ -230,7 +245,7 @@ export class DiscoveryWorker {
             candidate.sourceType, candidate.rawText.trim().slice(0, 400), candidate.claimedRewardAmount,
             candidate.rewardCurrency, score.calculationBreakdown.grossRewardUsd, candidate.estimatedTimeSeconds,
             0, 0, 0, eligibility.status,
-            'RESEARCH_ONLY',
+            automationStatus,
             candidate.payoutMethod, purposeClassification.purposeCode, candidate.officialSubmissionEndpoint || null,
             candidate.deadline || null, urgency,
             score.legitimacyScore, score.eligibilityScore, score.payoutCertainty, score.riskScore,

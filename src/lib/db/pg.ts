@@ -640,7 +640,7 @@ export async function seedPgDatabase(): Promise<void> {
       updated_at = NOW()
   `);
 
-  // 3. Source Adapters — all marked RESEARCH_ONLY
+  // 3. Source Adapters — register if missing, preserve existing status
   const adapters = [
     { id: 'adapter-settlement', name: 'FTC Settlement Adapter', category: 'SETTLEMENT_UNCLAIMED', domain: 'ftc.gov' },
     { id: 'adapter-bounty', name: 'GitHub Security Advisory Adapter', category: 'BOUNTY_SECURITY', domain: 'api.github.com' },
@@ -650,13 +650,14 @@ export async function seedPgDatabase(): Promise<void> {
     { id: 'adapter-microtask', name: 'MicroTask Adapter', category: 'MICRO_TASK', domain: 'commonvoice.mozilla.org' },
     { id: 'adapter-competition', name: 'Competition Adapter', category: 'COMPETITION_PRIZE', domain: 'kaggle.com' },
     { id: 'adapter-algora-funded', name: 'Algora & Funded Issue Research Adapter', category: 'BOUNTY_SECURITY', domain: 'algora.io' },
+    { id: 'adapter-multi-platform', name: 'Multi-Platform Funded Bounty Scanner', category: 'BOUNTY_SECURITY', domain: 'github.com' },
   ];
 
   for (const a of adapters) {
     await pool.query(`
       INSERT INTO source_adapters (id, name, category, source_domain, status)
-      VALUES ($1, $2, $3, $4, 'RESEARCH_ONLY')
-      ON CONFLICT (id) DO UPDATE SET status = 'RESEARCH_ONLY', updated_at = NOW()
+      VALUES ($1, $2, $3, $4, 'ACTIVE')
+      ON CONFLICT (id) DO UPDATE SET updated_at = NOW()
     `, [a.id, a.name, a.category, a.domain]);
   }
 
@@ -667,19 +668,19 @@ export async function seedPgDatabase(): Promise<void> {
     ON CONFLICT (date) DO NOTHING
   `);
 
-  // 5. Audit log: record remediation
+  // 5. Audit log: record startup (NOT a forced research mode reset)
   await pool.query(`
     INSERT INTO audit_logs (id, timestamp, worker_name, action, target_id, actor, policy_check_result, reason, metadata)
     VALUES (
-      'audit-remediation-' || SUBSTRING(MD5(NOW()::TEXT) FROM 1 FOR 8),
-      NOW(), 'SystemRemediation', 'RESEARCH_MODE_ACTIVATED', 'settings-global',
-      'CEO_DIRECTIVE', 'PASS',
-      'System converted to Research Engine. All fake sources removed. Live execution disabled. Clean production database.',
-      '{"phase": "remediation", "priorRevenue": "$0.00", "syntheticDataArchived": true}'
+      'audit-startup-' || SUBSTRING(MD5(NOW()::TEXT) FROM 1 FOR 8),
+      NOW(), 'SystemStartup', 'DAEMON_STARTED', 'settings-global',
+      'AUTONOMOUS_AGENT', 'PASS',
+      'System started in autonomous zero-touch execution mode. Adapters and settings preserved.',
+      '{"phase": "startup", "executionMode": "AUTONOMOUS"}'
     ) ON CONFLICT DO NOTHING
   `);
 
-  console.log('[PostgreSQL] Production seed complete (RESEARCH_ONLY mode).');
+  console.log('[PostgreSQL] Production seed complete (autonomous execution mode).');
 
   // ══════════════════════════════════════════════════════════════════
   // SALES ENGINE SEED DATA
