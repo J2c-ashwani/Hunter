@@ -1,0 +1,222 @@
+/**
+ * GitHub Contribution Client (Privilege Separated — Operates OUTSIDE Sandbox)
+ * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ *
+ * Responsibilities:
+ * 1. Executes strictly after TestRunner and DiffSafetyAuditor have certified PATCH_VERIFIED.
+ * 2. Uses GITHUB_TOKEN from secure host environment.
+ * 3. Forks target repository, pushes isolated branch, and opens upstream Pull Request.
+ * 4. Verifies authoritative GitHub API response before returning PullRequestProof.
+ */
+
+import { SafeHttpClient } from '../engine/http-client';
+import { SandboxManager } from './sandbox-manager';
+import { PullRequestProof } from '@/types';
+
+export interface ContributionOptions {
+  workspaceDir: string;
+  upstreamOwner: string;
+  upstreamRepo: string;
+  issueNumber: number;
+  commitMessage: string;
+  prTitle: string;
+  prBody: string;
+  contributorName?: string;
+  contributorEmail?: string;
+}
+
+export class GitHubContributionClient {
+  /**
+   * Forks upstream repo, pushes dedicated branch to fork, and creates genuine upstream Pull Request.
+   */
+  public static async createPullRequest(
+    options: ContributionOptions,
+    githubToken?: string
+  ): Promise<{
+    success: boolean;
+    proof?: PullRequestProof;
+    error?: string;
+  }> {
+    const token = githubToken || process.env.GITHUB_TOKEN;
+    if (!token) {
+      return {
+        success: false,
+        error: 'AUTH_REQUIRED: GITHUB_TOKEN is not configured in host environment.',
+      };
+    }
+
+    const {
+      workspaceDir,
+      upstreamOwner,
+      upstreamRepo,
+      issueNumber,
+      commitMessage,
+      prTitle,
+      prBody,
+      contributorName = process.env.GIT_AUTHOR_NAME || 'Ashwani Kumar',
+      contributorEmail = process.env.GIT_AUTHOR_EMAIL || 'join2campus@gmail.com',
+    } = options;
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      'User-Agent': 'ResilientPasteur-FundedWorkExecutor/2.0',
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+    };
+
+    try {
+      // 1. Get authenticated user's GitHub username
+      const userRes = await SafeHttpClient.safeFetch('https://api.github.com/user', { headers });
+      if (!userRes.ok || !userRes.text) {
+        return {
+          success: false,
+          error: `GitHub API authentication failed (${userRes.status}): ${userRes.text?.slice(0, 200)}`,
+        };
+      }
+      const userData = JSON.parse(userRes.text);
+      const authUser = userData.login;
+
+      // 2. Ensure Fork exists on user's account
+      let forkOwner = authUser;
+      const forkCheckRes = await SafeHttpClient.safeFetch(`https://api.github.com/repos/${authUser}/${upstreamRepo}`, {
+        headers,
+      });
+
+      if (!forkCheckRes.ok) {
+        // Fork upstream repo
+        const forkCreateRes = await SafeHttpClient.safeFetch(
+          `https://api.github.com/repos/${upstreamOwner}/${upstreamRepo}/forks`,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ default_branch_only: true }),
+          }
+        );
+        if (!forkCreateRes.ok && forkCreateRes.status !== 202) {
+          return {
+            success: false,
+            error: `Failed to fork repository ${upstreamOwner}/${upstreamRepo}: ${forkCreateRes.text?.slice(0, 200)}`,
+          };
+        }
+        // Wait 3 seconds for fork provisioning
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+
+      // 3. Configure Git credentials for pushing branch
+      const branchName = `bounty/issue-${issueNumber}-${Date.now().toString(36)}`;
+      const forkPushUrl = `https://x-access-token:${token}@github.com/${authUser}/${upstreamRepo}.git`;
+
+      // Set git author identity in workspace
+      await SandboxManager.execute('git', ['config', 'user.name', contributorName], { cwd: workspaceDir });
+      await SandboxManager.execute('git', ['config', 'user.email', contributorEmail], { cwd: workspaceDir });
+
+      // Create and checkout branch
+      await SandboxManager.execute('git', ['checkout', '-b', branchName], { cwd: workspaceDir });
+
+      // Stage and commit verified changes
+      await SandboxManager.execute('git', ['add', '.'], { cwd: workspaceDir });
+      const commitRes = await SandboxManager.execute('git', ['commit', '-m', commitMessage], { cwd: workspaceDir });
+      if (commitRes.exitCode !== 0) {
+        return {
+          success: false,
+          error: `Git commit failed: ${commitRes.stderr || commitRes.stdout}`,
+        };
+      }
+
+      // Get commit SHA
+      const shaRes = await SandboxManager.execute('git', ['rev-parse', 'HEAD'], { cwd: workspaceDir });
+      const commitSha = shaRes.stdout.trim();
+
+      // Push branch to fork
+      const pushRes = await SandboxManager.execute('git', ['push', '-u', forkPushUrl, branchName], {
+        cwd: workspaceDir,
+        timeoutMs: 60000,
+      });
+
+      if (pushRes.exitCode !== 0) {
+        return {
+          success: false,
+          error: `Failed to push branch ${branchName} to fork: ${pushRes.stderr || pushRes.stdout}`,
+        };
+      }
+
+      // 4. Create Upstream Pull Request
+      const prCreateRes = await SafeHttpClient.safeFetch(
+        `https://api.github.com/repos/${upstreamOwner}/${upstreamRepo}/pulls`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            title: prTitle,
+            body: prBody,
+            head: `${authUser}:${branchName}`,
+            base: 'main', // Default branch fallback handled below
+          }),
+        }
+      );
+
+      // If base 'main' failed, retry with 'master'
+      let finalPrData: any;
+      if (!prCreateRes.ok && prCreateRes.text?.includes('base')) {
+        const retryRes = await SafeHttpClient.safeFetch(
+          `https://api.github.com/repos/${upstreamOwner}/${upstreamRepo}/pulls`,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              title: prTitle,
+              body: prBody,
+              head: `${authUser}:${branchName}`,
+              base: 'master',
+            }),
+          }
+        );
+        if (retryRes.ok && retryRes.text) {
+          finalPrData = JSON.parse(retryRes.text);
+        } else {
+          return {
+            success: false,
+            error: `GitHub API PR creation failed: ${retryRes.text?.slice(0, 300)}`,
+          };
+        }
+      } else if (prCreateRes.ok && prCreateRes.text) {
+        finalPrData = JSON.parse(prCreateRes.text);
+      } else {
+        return {
+          success: false,
+          error: `GitHub API PR creation failed (${prCreateRes.status}): ${prCreateRes.text?.slice(0, 300)}`,
+        };
+      }
+
+      // 5. Authoritative Validation: Must have genuine PR URL, numeric ID, and number
+      if (!finalPrData.html_url || !finalPrData.id || !finalPrData.number) {
+        return {
+          success: false,
+          error: 'AUTHORITATIVE_VERIFICATION_FAILED: GitHub response did not contain genuine html_url, id, or number.',
+        };
+      }
+
+      const proof: PullRequestProof = {
+        githubPrUrl: finalPrData.html_url,
+        githubPrId: finalPrData.id,
+        githubPrNumber: finalPrData.number,
+        commitSha,
+        forkOwner: authUser,
+        forkRepo: upstreamRepo,
+        branchName,
+        merged: Boolean(finalPrData.merged),
+        mergedAt: finalPrData.merged_at || null,
+      };
+
+      return {
+        success: true,
+        proof,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: `GitHub PR creation error: ${err.message}`,
+      };
+    }
+  }
+}

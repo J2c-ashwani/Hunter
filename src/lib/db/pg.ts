@@ -583,6 +583,16 @@ export async function initPgSchema(): Promise<void> {
       );
     `);
 
+    // Migrations for executor PR proof and delta test tracking
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS github_pr_url TEXT;`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS github_pr_id BIGINT;`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS github_pr_number INTEGER;`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS commit_sha TEXT;`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS baseline_failures_count INTEGER DEFAULT 0;`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS post_patch_failures_count INTEGER DEFAULT 0;`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS diff_lines_changed INTEGER DEFAULT 0;`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS diff_files_changed INTEGER DEFAULT 0;`);
+
     console.log('[PostgreSQL] Sales Engine schema initialized successfully.');
 
   } finally {

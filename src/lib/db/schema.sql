@@ -101,6 +101,14 @@ CREATE TABLE IF NOT EXISTS opportunity_claims (
   reconciliation_status TEXT NOT NULL DEFAULT 'UNRECONCILED', -- 'UNRECONCILED', 'PENDING_SETTLEMENT', 'MATCHED_CONFIRMED', 'UNMATCHED'
   error_message TEXT,
   decay_check_passed INTEGER NOT NULL DEFAULT 1,
+  github_pr_url TEXT,
+  github_pr_id BIGINT,
+  github_pr_number INTEGER,
+  commit_sha TEXT,
+  baseline_failures_count INTEGER DEFAULT 0,
+  post_patch_failures_count INTEGER DEFAULT 0,
+  diff_lines_changed INTEGER DEFAULT 0,
+  diff_files_changed INTEGER DEFAULT 0,
   FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
 );
 

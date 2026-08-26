@@ -6,6 +6,17 @@
 export type OpportunityStatus =
   | 'DISCOVERED'
   | 'RESEARCH_DISCOVERED'
+  | 'QUALIFIED'
+  | 'READY_FOR_WORK'
+  | 'SOLVING'
+  | 'TESTING'
+  | 'PATCH_VERIFIED'
+  | 'PUSHING'
+  | 'PR_CREATED'
+  | 'UNDER_REVIEW'
+  | 'MERGED'
+  | 'PAYOUT_CONFIRMED'
+  | 'BANK_RECEIVED'
   | 'UNVERIFIED'
   | 'VERIFYING'
   | 'VERIFIED'
@@ -312,4 +323,41 @@ export interface DailyMetric {
   paypalClearedUsd?: number;
   bankClearedUsd?: number;
   platformClearedUsd?: number;
+}
+
+export interface PullRequestProof {
+  githubPrUrl: string;       // e.g. https://github.com/owner/repo/pull/123
+  githubPrId: number;        // Numerical GitHub API PR ID
+  githubPrNumber: number;    // PR number within repository
+  commitSha: string;         // Head commit SHA of the contribution
+  forkOwner: string;         // Fork repository owner
+  forkRepo: string;          // Fork repository name
+  branchName: string;        // Branch pushed
+  merged?: boolean;
+  mergedAt?: string | null;
+}
+
+export interface DeltaTestReport {
+  passed: boolean;
+  baselineFailuresCount: number;
+  baselineFailures: string[];
+  postPatchFailuresCount: number;
+  postPatchFailures: string[];
+  newRegressionsCount: number;
+  newRegressions: string[];
+  regressionTestPassed: boolean;
+  testExecutionDurationMs: number;
+  rawOutputSnippet?: string;
+}
+
+export interface DiffAuditReport {
+  passed: boolean;
+  linesAdded: number;
+  linesDeleted: number;
+  totalLinesChanged: number;
+  filesModifiedCount: number;
+  filesModified: string[];
+  sensitivePatternsMatched: string[];
+  circuitBreakerTripped: boolean;
+  circuitBreakerReason?: string;
 }

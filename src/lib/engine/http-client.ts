@@ -11,6 +11,8 @@
 import { URL } from 'url';
 
 export interface SafeFetchOptions {
+  method?: string;
+  body?: string;
   timeoutMs?: number;
   maxContentLengthBytes?: number;
   headers?: Record<string, string>;
@@ -142,7 +144,8 @@ export class SafeHttpClient {
 
       try {
         const response = await fetch(currentUrl, {
-          method: 'GET',
+          method: options.method || 'GET',
+          body: options.body,
           redirect: 'manual', // Manual redirect control to prevent unverified redirects to private metadata
           signal: controller.signal,
           headers: {
