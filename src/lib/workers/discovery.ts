@@ -239,7 +239,21 @@ export class DiscoveryWorker {
               human_action_required_reason, human_action_instructions,
               first_seen_at, last_verified_at, expires_at, created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (source_url) DO NOTHING
+            ON CONFLICT (source_url) DO UPDATE SET
+              reward_amount = EXCLUDED.reward_amount,
+              net_usd_equivalent = EXCLUDED.net_usd_equivalent,
+              legitimacy_score = EXCLUDED.legitimacy_score,
+              eligibility_score = EXCLUDED.eligibility_score,
+              payout_certainty = EXCLUDED.payout_certainty,
+              risk_score = EXCLUDED.risk_score,
+              expected_net_value = EXCLUDED.expected_net_value,
+              money_per_minute = EXCLUDED.money_per_minute,
+              priority_score = EXCLUDED.priority_score,
+              priority_tier = EXCLUDED.priority_tier,
+              automation_status = EXCLUDED.automation_status,
+              status = CASE WHEN opportunities.status IN ('RESEARCH_DISCOVERED', 'READY', 'QUALIFIED') THEN EXCLUDED.status ELSE opportunities.status END,
+              last_verified_at = EXCLUDED.last_verified_at,
+              updated_at = EXCLUDED.updated_at
           `, [
             oppId, candidate.rawTitle, candidate.category, candidate.sourceUrl, candidate.sourceDomain,
             candidate.sourceType, candidate.rawText.trim().slice(0, 400), candidate.claimedRewardAmount,
