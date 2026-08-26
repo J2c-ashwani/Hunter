@@ -8,7 +8,7 @@ import path from 'path';
 
 export interface RepoAnalysisResult {
   runtime: 'node' | 'python' | 'go' | 'rust' | 'unknown';
-  packageManager: 'npm' | 'pnpm' | 'yarn' | 'pip' | 'poetry' | 'go' | 'cargo' | 'unknown';
+  packageManager: 'npm' | 'pnpm' | 'yarn' | 'bun' | 'pip' | 'poetry' | 'go' | 'cargo' | 'unknown';
   testCommand: { cmd: string; args: string[] };
   buildCommand?: { cmd: string; args: string[] };
   lintCommand?: { cmd: string; args: string[] };
@@ -38,7 +38,8 @@ export class RepositoryAnalyzer {
     if (files.has('package.json')) {
       runtime = 'node';
       packageManager = 'npm';
-      if (files.has('pnpm-lock.yaml')) packageManager = 'pnpm';
+      if (files.has('bun.lockb') || files.has('bun.lock')) packageManager = 'bun';
+      else if (files.has('pnpm-lock.yaml')) packageManager = 'pnpm';
       else if (files.has('yarn.lock')) packageManager = 'yarn';
 
       try {
@@ -50,6 +51,14 @@ export class RepositoryAnalyzer {
           testCommand = { cmd: packageManager, args: ['test'] };
         } else if (scripts['test:unit']) {
           testCommand = { cmd: packageManager, args: ['run', 'test:unit'] };
+        } else if (scripts['format:check']) {
+          testCommand = { cmd: packageManager, args: ['run', 'format:check'] };
+        } else if (scripts.typecheck || scripts['type-check']) {
+          testCommand = { cmd: packageManager, args: ['run', scripts.typecheck ? 'typecheck' : 'type-check'] };
+        } else if (scripts.build) {
+          testCommand = { cmd: packageManager, args: ['run', 'build'] };
+        } else {
+          testCommand = { cmd: 'git', args: ['status'] };
         }
 
         if (scripts.build) {
@@ -57,6 +66,8 @@ export class RepositoryAnalyzer {
         }
         if (scripts.lint) {
           lintCommand = { cmd: packageManager, args: ['run', 'lint'] };
+        } else if (scripts['format:check']) {
+          lintCommand = { cmd: packageManager, args: ['run', 'format:check'] };
         }
         if (scripts.typecheck || scripts['type-check']) {
           typecheckCommand = { cmd: packageManager, args: ['run', scripts.typecheck ? 'typecheck' : 'type-check'] };
