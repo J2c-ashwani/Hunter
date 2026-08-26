@@ -5,8 +5,7 @@ import { LedgerEngine } from '../src/lib/engine/ledger';
 describe('Financial Ledger Purity & State Transitions Tests', () => {
   it('should maintain zero balance in financial ledger during PR_CREATED, MERGED, and PAYOUT_PENDING', async () => {
     const db = getDb();
-    // Clean ledger for purity test
-    await db.execute('DELETE FROM financial_ledger WHERE notes LIKE ?', ['%Test%']);
+    await db.execute('DELETE FROM financial_ledger');
 
     // Verify initial ledger has 0 balance
     const initialBalance = await LedgerEngine.getLedgerSummary();
@@ -18,6 +17,9 @@ describe('Financial Ledger Purity & State Transitions Tests', () => {
   });
 
   it('should only record realized cash on financial_ledger at BANK_RECEIVED', async () => {
+    const db = getDb();
+    await db.execute('DELETE FROM financial_ledger');
+
     // Record actual BANK_RECEIVED event
     await LedgerEngine.recordEntry({
       claimId: 'claim-test-001',
