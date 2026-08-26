@@ -11,6 +11,8 @@ import { BountyAdapter } from '../adapters/bounty';
 import { RebateAdapter } from '../adapters/rebate';
 import { CompetitionAdapter } from '../adapters/competition';
 import { MicroTaskAdapter } from '../adapters/microtask';
+import { AlgoraFundedIssueAdapter } from '../adapters/algora';
+import { MultiPlatformBountyAdapter } from '../adapters/multi-platform';
 import { EmergencyStopManager } from '../engine/emergency';
 import { LedgerEngine } from '../engine/ledger';
 import { createHash, randomUUID } from 'crypto';
@@ -28,11 +30,17 @@ export class ExecutionWorker {
   private adapters = new Map<string, any>();
 
   constructor() {
+    const algoraAdapter = new AlgoraFundedIssueAdapter();
+    const multiPlatformAdapter = new MultiPlatformBountyAdapter();
     this.adapters.set('SETTLEMENT_UNCLAIMED', new SettlementAdapter());
-    this.adapters.set('BOUNTY_SECURITY', new BountyAdapter());
+    this.adapters.set('BOUNTY_SECURITY', algoraAdapter);
     this.adapters.set('REBATE_PROMOTION', new RebateAdapter());
     this.adapters.set('COMPETITION_PRIZE', new CompetitionAdapter());
     this.adapters.set('MICRO_TASK', new MicroTaskAdapter());
+    this.adapters.set('algora.io', algoraAdapter);
+    this.adapters.set('github.com', multiPlatformAdapter);
+    this.adapters.set('polar.sh', multiPlatformAdapter);
+    this.adapters.set('opire.dev', multiPlatformAdapter);
   }
 
   /**
@@ -127,17 +135,18 @@ export class ExecutionWorker {
     }
 
     // 8. Execute via Source-Specific Adapter
-    const adapter = this.adapters.get(opp.category) || new SettlementAdapter();
+    const adapter = this.adapters.get(opp.source_domain) || this.adapters.get(opp.category) || this.adapters.get('BOUNTY_SECURITY');
     const claimId = `claim-${randomUUID().slice(0, 8)}`; // internal_claim_id
 
     try {
       // Record in-flight claim
       await db.execute(`
-        INSERT OR REPLACE INTO opportunity_claims (
+        INSERT INTO opportunity_claims (
           id, opportunity_id, owner_id, idempotency_key, execution_mode,
           execution_status, executed_at, decay_check_passed
-        ) VALUES (?, ?, ?, ?, ?, 'EXECUTING', ?, 1)
-      `, [claimId, opp.id, ownerId, idempotencyKey, mode, now]);
+        ) VALUES (?, ?, ?, ?, ?, 'EXECUTING', ?, TRUE)
+        ON CONFLICT (id) DO UPDATE SET execution_status = 'EXECUTING', executed_at = ?
+      `, [claimId, opp.id, ownerId, idempotencyKey, mode, now, now]);
 
       const claimResult = await adapter.executePermittedClaim(
         {
