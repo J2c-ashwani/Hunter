@@ -13,6 +13,7 @@ import { CompetitionAdapter } from '../adapters/competition';
 import { MicroTaskAdapter } from '../adapters/microtask';
 import { AlgoraFundedIssueAdapter } from '../adapters/algora';
 import { MultiPlatformBountyAdapter } from '../adapters/multi-platform';
+import { FundedWorkExecutor } from '../executor/funded-work-executor';
 import { EmergencyStopManager } from '../engine/emergency';
 import { LedgerEngine } from '../engine/ledger';
 import { createHash, randomUUID } from 'crypto';
@@ -134,8 +135,8 @@ export class ExecutionWorker {
       return { success: false, mode, error: 'Opportunity has expired.' };
     }
 
-    // 8. Execute via Source-Specific Adapter
-    const adapter = this.adapters.get(opp.source_domain) || this.adapters.get(opp.category) || this.adapters.get('BOUNTY_SECURITY');
+    // 8. Execute via FundedWorkExecutor for Bounties or via Source Adapter
+    const isBounty = opp.category === 'BOUNTY_SECURITY' || ['algora.io', 'github.com', 'polar.sh', 'opire.dev'].includes(opp.source_domain);
     const claimId = `claim-${randomUUID().slice(0, 8)}`; // internal_claim_id
 
     try {
@@ -148,6 +149,31 @@ export class ExecutionWorker {
         ON CONFLICT (id) DO UPDATE SET execution_status = 'EXECUTING', executed_at = ?
       `, [claimId, opp.id, ownerId, idempotencyKey, mode, now, now]);
 
+      if (isBounty) {
+        const executorRes = await FundedWorkExecutor.executeBounty({
+          opportunityId: opp.id,
+          forcedMode: mode,
+        });
+
+        if (!executorRes.success) {
+          await db.execute(`
+            UPDATE opportunity_claims
+            SET execution_status = 'FAILED', error_message = ?
+            WHERE id = ?
+          `, [executorRes.error || 'Execution failed in sandbox pipeline.', claimId]);
+
+          return { success: false, claimId, mode, error: executorRes.error };
+        }
+
+        return {
+          success: true,
+          claimId,
+          mode,
+          externalReference: executorRes.proof?.githubPrUrl || `PR-#${executorRes.proof?.githubPrNumber}`,
+        };
+      }
+
+      const adapter = this.adapters.get(opp.source_domain) || this.adapters.get(opp.category) || this.adapters.get('BOUNTY_SECURITY');
       const claimResult = await adapter.executePermittedClaim(
         {
           id: opp.id,
