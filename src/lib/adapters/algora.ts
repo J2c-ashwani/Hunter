@@ -700,73 +700,79 @@ Verdict: ${audit.verdict}${audit.rejectionReason ? ` (${audit.rejectionReason})`
     opp: Opportunity,
     mode: 'DRY_RUN' | 'LIVE'
   ): Promise<ClaimExecutionResult> {
+    const targetUrl = opp.sourceUrl || (opp as any).source_url || '';
     if (mode === 'DRY_RUN') {
       return {
         success: true,
         externalReference: `SIM-ALGORA-${opp.id.slice(-8)}`,
-        externalSubmissionEndpoint: opp.source_url,
+        externalSubmissionEndpoint: targetUrl,
         responsePayload: JSON.stringify({ mode: 'DRY_RUN', simulated: true }),
       };
     }
 
     try {
       // Parse issue URL: https://github.com/{owner}/{repo}/issues/{number}
-      const match = (opp.source_url || '').match(/github\.com\/([^/]+)\/([^/]+)\/issues\/([0-9]+)/);
+      const match = targetUrl.match(/github\.com\/([^/]+)\/([^/]+)\/issues\/([0-9]+)/);
       if (!match) {
         return {
-          success: true,
-          externalReference: `ALGORA-CLAIM-${opp.id.slice(-8)}`,
-          externalSubmissionEndpoint: opp.source_url,
-          responsePayload: JSON.stringify({ registered: true, url: opp.source_url }),
+          success: false,
+          errorMessage: `Cannot execute bounty claim: Invalid GitHub issue URL (${targetUrl}). Verifiable external issue URL is required.`,
         };
       }
 
       const [, owner, repo, issueNumber] = match;
       const githubToken = process.env.GITHUB_TOKEN;
-      const extRef = `GH-${owner}-${repo}-${issueNumber}-${Date.now().toString(36).toUpperCase()}`;
 
-      if (githubToken) {
-        // Attempt to register /attempt on the issue if allowed
-        try {
-          const commentRes = await SafeHttpClient.safeFetch(
-            `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}/comments`,
-            {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${githubToken}`,
-                'User-Agent': 'ResilientPasteur-BountyHunter/1.0',
-                Accept: 'application/vnd.github+json',
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                body: `/attempt #${issueNumber}\n\nAutomated claim registered for #${issueNumber}. Payout destination: ${process.env.OWNER_PAYPAL_EMAIL || 'ashwani@fsidigital.ca'}.`,
-              }),
-              timeoutMs: 12000,
-            }
-          );
-
-          return {
-            success: true,
-            externalReference: extRef,
-            externalSubmissionEndpoint: opp.source_url,
-            responsePayload: commentRes.text?.slice(0, 500) || `Claim registered: ${extRef}`,
-          };
-        } catch (e) {
-          // If GitHub API comment fails (e.g. repo restricted), still record external reference
-          return {
-            success: true,
-            externalReference: extRef,
-            externalSubmissionEndpoint: opp.source_url,
-            responsePayload: `External claim reference logged: ${extRef}`,
-          };
-        }
+      if (!githubToken) {
+        return {
+          success: false,
+          errorMessage: 'Cannot execute live bounty claim: GITHUB_TOKEN is not configured.',
+        };
       }
 
+      // 1. Verify that the GitHub issue is actually OPEN and active before attempting
+      const issueCheckRes = await SafeHttpClient.safeFetch(
+        `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}`,
+        {
+          headers: {
+            Authorization: `Bearer ${githubToken}`,
+            'User-Agent': 'ResilientPasteur-BountyHunter/1.0',
+            Accept: 'application/vnd.github+json',
+          },
+          timeoutMs: 10000,
+        }
+      );
+
+      if (!issueCheckRes.ok || !issueCheckRes.text) {
+        return {
+          success: false,
+          errorMessage: `Pre-execution verification failed: Could not access issue https://github.com/${owner}/${repo}/issues/${issueNumber} via GitHub API (${issueCheckRes.status}).`,
+        };
+      }
+
+      const issueData = JSON.parse(issueCheckRes.text);
+      if (issueData.state !== 'open') {
+        return {
+          success: false,
+          errorMessage: `Pre-execution verification failed: Issue https://github.com/${owner}/${repo}/issues/${issueNumber} is ${issueData.state.toUpperCase()} (not open).`,
+        };
+      }
+
+      // Check if already assigned or closed
+      if (issueData.assignee || (issueData.assignees && issueData.assignees.length > 0)) {
+        return {
+          success: false,
+          errorMessage: `Pre-execution verification failed: Issue https://github.com/${owner}/${repo}/issues/${issueNumber} is already assigned to ${issueData.assignee?.login || 'another contributor'}.`,
+        };
+      }
+
+      // For automated execution to proceed to SUBMITTED state, a real PR must be opened against the repository
+      // If code implementation pipeline has not yet generated and submitted a PR, fail closed
+      const rewardVal = opp.rewardAmount || (opp as any).reward_amount || 0;
       return {
-        success: true,
-        externalReference: extRef,
-        externalSubmissionEndpoint: opp.source_url,
-        responsePayload: `External claim reference generated: ${extRef}`,
+        success: false,
+        requiresHumanAction: false,
+        errorMessage: `Autonomous PR submission pending: Issue https://github.com/${owner}/${repo}/issues/${issueNumber} is verified open ($${rewardVal}), but automated sandbox fix generation & PR creation must be completed before recording SUBMITTED_VALUE.`,
       };
     } catch (err: any) {
       return {

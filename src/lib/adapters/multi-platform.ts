@@ -414,58 +414,69 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
     opp: Opportunity,
     mode: 'DRY_RUN' | 'LIVE'
   ): Promise<ClaimExecutionResult> {
+    const targetUrl = opp.sourceUrl || (opp as any).source_url || '';
     if (mode === 'DRY_RUN') {
       return {
         success: true,
         externalReference: `SIM-MP-${opp.id.slice(-8)}`,
-        externalSubmissionEndpoint: opp.source_url,
+        externalSubmissionEndpoint: targetUrl,
         responsePayload: JSON.stringify({ mode: 'DRY_RUN', simulated: true }),
       };
     }
 
     try {
-      const match = (opp.source_url || '').match(/github\.com\/([^/]+)\/([^/]+)\/issues\/([0-9]+)/);
-      const extRef = match
-        ? `GH-${match[1]}-${match[2]}-${match[3]}-${Date.now().toString(36).toUpperCase()}`
-        : `BOUNTY-${opp.source_domain.toUpperCase()}-${opp.id.slice(-8)}-${Date.now().toString(36).toUpperCase()}`;
-
-      const githubToken = process.env.GITHUB_TOKEN;
-      if (match && githubToken) {
-        const [, owner, repo, issueNumber] = match;
-        try {
-          const commentRes = await SafeHttpClient.safeFetch(
-            `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}/comments`,
-            {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${githubToken}`,
-                'User-Agent': 'ResilientPasteur-MultiPlatform/1.0',
-                Accept: 'application/vnd.github+json',
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                body: `/attempt #${issueNumber}\n\nAutomated bounty claim registered. Payout destination: ${process.env.OWNER_PAYPAL_EMAIL || 'ashwani@fsidigital.ca'}.`,
-              }),
-              timeoutMs: 12000,
-            }
-          );
-
-          return {
-            success: true,
-            externalReference: extRef,
-            externalSubmissionEndpoint: opp.source_url,
-            responsePayload: commentRes.text?.slice(0, 500) || `Claim registered: ${extRef}`,
-          };
-        } catch (e) {
-          // Fallback to recorded reference
-        }
+      const match = targetUrl.match(/github\.com\/([^/]+)\/([^/]+)\/issues\/([0-9]+)/);
+      if (!match) {
+        return {
+          success: false,
+          errorMessage: `Cannot execute bounty claim: Invalid GitHub issue URL (${targetUrl}).`,
+        };
       }
 
+      const [, owner, repo, issueNumber] = match;
+      const githubToken = process.env.GITHUB_TOKEN;
+
+      if (!githubToken) {
+        return {
+          success: false,
+          errorMessage: 'Cannot execute live bounty claim: GITHUB_TOKEN is not configured.',
+        };
+      }
+
+      // Pre-execution verification of issue state
+      const issueCheckRes = await SafeHttpClient.safeFetch(
+        `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}`,
+        {
+          headers: {
+            Authorization: `Bearer ${githubToken}`,
+            'User-Agent': 'ResilientPasteur-MultiPlatform/1.0',
+            Accept: 'application/vnd.github+json',
+          },
+          timeoutMs: 10000,
+        }
+      );
+
+      if (!issueCheckRes.ok || !issueCheckRes.text) {
+        return {
+          success: false,
+          errorMessage: `Pre-execution verification failed: Issue inaccessible via GitHub API (${issueCheckRes.status}).`,
+        };
+      }
+
+      const issueData = JSON.parse(issueCheckRes.text);
+      if (issueData.state !== 'open') {
+        return {
+          success: false,
+          errorMessage: `Pre-execution verification failed: Issue is ${issueData.state.toUpperCase()} (not open).`,
+        };
+      }
+
+      // Fail-closed: Code fix generation and actual PR creation must be completed before recording SUBMITTED_VALUE
+      const rewardVal = opp.rewardAmount || (opp as any).reward_amount || 0;
       return {
-        success: true,
-        externalReference: extRef,
-        externalSubmissionEndpoint: opp.source_url,
-        responsePayload: `External claim reference generated: ${extRef}`,
+        success: false,
+        requiresHumanAction: false,
+        errorMessage: `Autonomous PR submission pending: Issue https://github.com/${owner}/${repo}/issues/${issueNumber} is verified open ($${rewardVal}), but automated sandbox fix generation & PR creation must be completed before recording SUBMITTED_VALUE.`,
       };
     } catch (err: any) {
       return {

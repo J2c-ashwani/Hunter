@@ -192,8 +192,16 @@ export class ExecutionWorker {
       }
 
       // Handle Execution Failure
-      if (!claimResult.success || (mode === 'LIVE' && !claimResult.externalReference)) {
-        const errorMsg = claimResult.errorMessage || 'External platform did not confirm claim submission.';
+      // HARD ZERO-TRUST RULE: In LIVE mode, claim must have verifiable external proof from the provider/platform
+      const isSyntheticRef = typeof claimResult.externalReference === 'string' &&
+        (claimResult.externalReference.startsWith('ALGORA-CLAIM-') ||
+         claimResult.externalReference.startsWith('BOUNTY-') ||
+         claimResult.externalReference.startsWith('SIM-'));
+
+      if (!claimResult.success || (mode === 'LIVE' && (!claimResult.externalReference || isSyntheticRef))) {
+        const errorMsg = claimResult.errorMessage ||
+          (isSyntheticRef ? 'REJECTED: Local synthetic reference is not valid external proof of bounty submission.' : 'External platform did not confirm claim submission.');
+        
         await db.execute(`
           UPDATE opportunity_claims
           SET execution_status = 'FAILED', error_message = ?
@@ -205,7 +213,7 @@ export class ExecutionWorker {
 
       // Handle Successful Submission
       const extRef = claimResult.externalReference || `SIM-${claimId.slice(-6)}`;
-      const extEndpoint = claimResult.externalSubmissionEndpoint || opp.source_url;
+      const extEndpoint = claimResult.externalPullRequestUrl || claimResult.externalSubmissionEndpoint || opp.source_url;
 
       // Update Claim with Tripartite External Submission Proof
       await db.execute(`
@@ -224,7 +232,7 @@ export class ExecutionWorker {
         SET status = 'SUBMITTED',
             external_reference = ?,
             external_submission_endpoint = ?,
-            status_reason = 'Claim submitted externally. Awaiting settlement on payment rail.',
+            status_reason = 'Claim submitted externally with verified external proof. Awaiting settlement on payment rail.',
             updated_at = ?
         WHERE id = ?
       `, [extRef, extEndpoint, now, opp.id]);
