@@ -52,7 +52,7 @@ export async function GET() {
     // 6. Maintainer responses
     const responsesRow = (await db.queryOne(`
       SELECT COUNT(*) as count FROM opportunity_claims 
-      WHERE maintainer_feedback IS NOT NULL
+      WHERE response_evidence IS NOT NULL
     `)) as any;
 
     // 7. PRs merged
@@ -69,8 +69,8 @@ export async function GET() {
 
     // 9. BANK_RECEIVED ($X) (Hard verified external bank ledger entries only)
     const bankRow = (await db.queryOne(`
-      SELECT COALESCE(SUM(amount_usd), 0) as total FROM ledger_entries 
-      WHERE status = 'BANK_RECEIVED' OR entry_type = 'REVENUE_SETTLED'
+      SELECT COALESCE(SUM(gross_amount), 0) as total FROM financial_ledger 
+      WHERE bucket = 'RECEIVED_CONFIRMED'
     `)) as any;
 
     const bankReceived = Number(bankRow?.total || 0);

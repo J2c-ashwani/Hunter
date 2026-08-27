@@ -592,6 +592,7 @@ export async function initPgSchema(): Promise<void> {
     await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS post_patch_failures_count INTEGER DEFAULT 0;`);
     await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS diff_lines_changed INTEGER DEFAULT 0;`);
     await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS diff_files_changed INTEGER DEFAULT 0;`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS maintainer_feedback TEXT;`);
 
     console.log('[PostgreSQL] Sales Engine schema initialized successfully.');
 
