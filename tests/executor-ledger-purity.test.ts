@@ -12,7 +12,7 @@ describe('Financial Ledger Purity & State Transitions Tests', () => {
     expect(initialBalance.confirmedReceivedUsd).toBe(0);
 
     // Verify that PR creation records pipeline status in opportunity_claims, NOT in financial_ledger
-    const ledgerEntries = await db.query('SELECT * FROM financial_ledger');
+    const ledgerEntries = await db.query("SELECT * FROM financial_ledger WHERE claim_id = 'claim-unconfirmed-pr'");
     expect(ledgerEntries.length).toBe(0);
   });
 

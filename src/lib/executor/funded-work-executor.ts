@@ -270,6 +270,23 @@ export class FundedWorkExecutor {
         };
       }
 
+      // 15.5. Immediate Pre-Flight Freshness & Payable Task Verification
+      // Disqualifies task if issue was closed or awarded while solver was working
+      const freshIssueCheck = await GitHubContributionClient.verifyIssueFreshness(owner, repo, issueNumber);
+      if (!freshIssueCheck.isOpen || freshIssueCheck.isAwarded) {
+        await db.execute("UPDATE opportunities SET status = 'EXECUTION_FAILED', status_reason = ?, updated_at = ? WHERE id = ?", [
+          `Pre-flight freshness check failed: Issue is ${freshIssueCheck.isOpen ? 'already claimed/awarded' : 'closed'} upstream. Aborting PR creation.`,
+          now,
+          opp.id,
+        ]);
+        return {
+          success: false,
+          stageReached: 'PRE_FLIGHT_FRESHNESS',
+          error: 'Issue state changed upstream immediately before PR submission.',
+          durationMs: Date.now() - startTime,
+        };
+      }
+
       // 16. Transition Status -> PUSHING
       await db.execute("UPDATE opportunities SET status = 'PUSHING', updated_at = ? WHERE id = ?", [now, opp.id]);
 

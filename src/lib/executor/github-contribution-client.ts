@@ -219,4 +219,44 @@ export class GitHubContributionClient {
       };
     }
   }
+
+  /**
+   * Immediate pre-flight check right before PR creation.
+   * Ensures the issue is still open and not awarded/claimed while solving.
+   */
+  public static async verifyIssueFreshness(
+    upstreamOwner: string,
+    upstreamRepo: string,
+    issueNumber: number,
+    githubToken?: string
+  ): Promise<{
+    isOpen: boolean;
+    isAwarded: boolean;
+    reason?: string;
+  }> {
+    const token = githubToken || process.env.GITHUB_TOKEN;
+    const headers: Record<string, string> = {
+      'User-Agent': 'ResilientPasteur-PreFlightVerifier/1.0',
+      Accept: 'application/vnd.github+json',
+    };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    try {
+      const url = `https://api.github.com/repos/${upstreamOwner}/${upstreamRepo}/issues/${issueNumber}`;
+      const res = await SafeHttpClient.safeFetch(url, { headers, timeoutMs: 8000 });
+      if (!res.ok || !res.text) {
+        return { isOpen: false, isAwarded: false, reason: `HTTP_${res.status}` };
+      }
+      const data = JSON.parse(res.text);
+      const isOpen = data.state === 'open';
+      const labels = Array.isArray(data.labels) ? data.labels.map((l: any) => (l.name || '').toLowerCase()) : [];
+      const isAwarded = labels.some((l: string) => l.includes('rewarded') || l.includes('💰 rewarded')) ||
+                        (data.body || '').toLowerCase().includes('bounty awarded') ||
+                        (data.body || '').toLowerCase().includes('bounty claimed');
+
+      return { isOpen, isAwarded };
+    } catch (err: any) {
+      return { isOpen: false, isAwarded: false, reason: err.message };
+    }
+  }
 }

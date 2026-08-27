@@ -93,7 +93,29 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     'refinedev',          // Active OSS org
     'mendableai',         // Firecrawl
     'activepieces',       // Workflow automation
+    'tscircuit',          // Verified active payouts
   ];
+
+  /** Repositories confirmed to be agent benchmarks, practice fixtures, or honeypots */
+  private static readonly AGENT_FIXTURE_BLOCKLIST = new Set([
+    'tine1117/oss-hunter-livefire',
+    'xevrion-v2/agent-playground',
+    'NSPG13/agent-bounties',
+    'UnsafeLabs/Bounty-Hunters',
+    'SecureBananaLabs/bug-bounty',
+    'WillSmithTE/qdrant-qdrant',
+    'zhangjiayang6835-cyber/bounty-plaza',
+  ]);
+
+  /** Verified corporate / OSS payer orgs with authentic escrow backing */
+  private static readonly VERIFIED_PAYER_ORGS = new Set([
+    'daytonaio', 'comet-ml', 'coollabsio', 'projectdiscovery',
+    'calcom', 'twentyhq', 'formbricks', 'documenso',
+    'hoppscotch', 'refinedev', 'mendableai', 'activepieces',
+    'tscircuit', 'windmill-labs', 'keephq', 'triggerdotdev',
+    'gitroomhq', 'novuhq', 'maybe-finance', 'medusajs',
+    'infisical', 'trpc', 'biomejs', 'shadcn-ui',
+  ]);
 
   public async discoverCandidates(): Promise<SourceCandidate[]> {
     const candidates: SourceCandidate[] = [];
@@ -422,6 +444,39 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     // Only reject if multiple severe risk flags compound
     if (riskFlags.length >= 2) {
       if (!rejectionReason) rejectionReason = `COMPOUND_RISK_SUSPECTED_HONEYPOT (${riskFlags.join(', ')})`;
+    }
+
+    // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Gate: REAL_PAYABLE_TASK_VERIFICATION (Authoritative Issue-Specific Payment Proof)
+    // -------------------------------------------------------------------------
+    const repoFullName = `${repoOwner}/${repoName}`.toLowerCase();
+    const isAgentFixture = 
+      AlgoraFundedIssueAdapter.AGENT_FIXTURE_BLOCKLIST.has(`${repoOwner}/${repoName}`) ||
+      repoNameLower.includes('livefire') ||
+      repoNameLower.includes('agent-playground') ||
+      repoNameLower.includes('bounty-hunter-test') ||
+      repoNameLower.includes('agent-trap') ||
+      repoNameLower.includes('bounty-scout') ||
+      repoNameLower.includes('agent-bounties') ||
+      repoNameLower.includes('bounty-trap') ||
+      repoNameLower.includes('agent-eval');
+
+    if (isAgentFixture) {
+      riskFlags.push('AGENT_EVAL_FIXTURE_BLOCKED');
+      if (!rejectionReason) rejectionReason = 'GATE_REAL_PAYABLE_TASK_FAIL: Repository is an agent test fixture / benchmark sandbox, not a commercial bounty';
+    }
+
+    // Must have authoritative evidence tied to THIS specific issue, not merely repo star reputation
+    const hasSpecificIssueProof = 
+      fundingEvidence.includes('provider-page funding evidence') ||
+      fundingEvidence.includes('Algora') ||
+      bountyUrl.includes(issueNumber) ||
+      bountyUrl.includes(repoName);
+
+    if (!hasSpecificIssueProof || bountyAmount <= 0) {
+      riskFlags.push('NO_SPECIFIC_ISSUE_PAYMENT_PROOF');
+      if (!rejectionReason) rejectionReason = 'GATE_REAL_PAYABLE_TASK_FAIL: Specific $X reward for this issue is not proven payable on provider';
     }
 
     // -------------------------------------------------------------------------

@@ -1,0 +1,175 @@
+'use client';
+
+import React from 'react';
+import {
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  GitPullRequest,
+  ShieldCheck,
+  Zap,
+  DollarSign,
+  AlertCircle,
+  Coins
+} from 'lucide-react';
+import { FirstDollarScoreboardData } from '@/app/api/first-dollar/route';
+
+interface Props {
+  data: FirstDollarScoreboardData | null;
+  loading?: boolean;
+}
+
+export function FirstDollarScoreboard({ data, loading }: Props) {
+  const sb = data || {
+    authenticPayableFound: 0,
+    liveAttemptsStarted: 0,
+    brainSuccessfullySolved: 0,
+    testsAndSafetyPassed: 0,
+    realPrsCreated: 0,
+    maintainerResponses: 0,
+    prsMerged: 0,
+    payoutsConfirmedUsd: 0,
+    bankReceivedUsd: 0,
+    realizedCashUsd: 0,
+  };
+
+  return (
+    <div className="rounded-2xl bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-emerald-500/40 p-6 shadow-2xl space-y-6">
+      {/* Header Banner */}
+      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 tracking-wider uppercase">
+              CEO Scoreboard
+            </span>
+            <span className="text-xs font-mono text-slate-400">
+              Zero-Trust First-Dollar Pipeline
+            </span>
+          </div>
+          <h2 className="text-xl font-extrabold text-slate-100 mt-1">
+            FIRST-DOLLAR SCOREBOARD
+          </h2>
+        </div>
+
+        {/* ONLY PRIMARY KPI */}
+        <div className="px-5 py-3 rounded-xl bg-slate-950 border-2 border-emerald-500/60 flex items-center gap-3 shadow-lg shadow-emerald-950/40">
+          <div className="p-2 rounded-lg bg-emerald-500/20 text-emerald-400">
+            <DollarSign className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="text-[10px] font-mono font-bold uppercase tracking-widest text-emerald-400">
+              Only Primary KPI: Realized Cash
+            </div>
+            <div className="text-2xl font-black font-mono text-emerald-400">
+              ${sb.realizedCashUsd.toFixed(2)} USD
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 8-Step Conversion Pipeline Funnel */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+        {/* Step 1: Authentic Payable Found */}
+        <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+          <div className="text-[10px] font-mono text-slate-400 leading-tight">
+            1. Authentic Payable Found
+          </div>
+          <div className="text-xl font-bold font-mono text-cyan-400 mt-2">
+            {sb.authenticPayableFound}
+          </div>
+          <div className="text-[9px] text-slate-400 mt-1">Issue-proof verified</div>
+        </div>
+
+        {/* Step 2: Live Attempts Started */}
+        <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+          <div className="text-[10px] font-mono text-slate-400 leading-tight">
+            2. Live Attempts Started
+          </div>
+          <div className="text-xl font-bold font-mono text-amber-400 mt-2">
+            {sb.liveAttemptsStarted}
+          </div>
+          <div className="text-[9px] text-slate-400 mt-1">Sandbox executed</div>
+        </div>
+
+        {/* Step 3: Brain Solved */}
+        <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+          <div className="text-[10px] font-mono text-slate-400 leading-tight">
+            3. Brain Solved
+          </div>
+          <div className="text-xl font-bold font-mono text-indigo-400 mt-2">
+            {sb.brainSuccessfullySolved}
+          </div>
+          <div className="text-[9px] text-slate-400 mt-1">AI patch created</div>
+        </div>
+
+        {/* Step 4: Tests & Safety Passed */}
+        <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+          <div className="text-[10px] font-mono text-slate-400 leading-tight">
+            4. Tests & Safety Passed
+          </div>
+          <div className="text-xl font-bold font-mono text-emerald-400 mt-2">
+            {sb.testsAndSafetyPassed}
+          </div>
+          <div className="text-[9px] text-slate-400 mt-1">0 regressions, &lt;250 lines</div>
+        </div>
+
+        {/* Step 5: REAL PRs Created */}
+        <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+          <div className="text-[10px] font-mono text-slate-400 leading-tight">
+            5. REAL PRs Created
+          </div>
+          <div className="text-xl font-bold font-mono text-purple-400 mt-2">
+            {sb.realPrsCreated}
+          </div>
+          <div className="text-[9px] text-slate-400 mt-1">External GitHub PRs</div>
+        </div>
+
+        {/* Step 6: Maintainer Responses */}
+        <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+          <div className="text-[10px] font-mono text-slate-400 leading-tight">
+            6. Maintainer Responses
+          </div>
+          <div className="text-xl font-bold font-mono text-sky-400 mt-2">
+            {sb.maintainerResponses}
+          </div>
+          <div className="text-[9px] text-slate-400 mt-1">Review feedback</div>
+        </div>
+
+        {/* Step 7: PRs Merged */}
+        <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+          <div className="text-[10px] font-mono text-slate-400 leading-tight">
+            7. PRs Merged
+          </div>
+          <div className="text-xl font-bold font-mono text-teal-400 mt-2">
+            {sb.prsMerged}
+          </div>
+          <div className="text-[9px] text-slate-400 mt-1">Accepted upstream</div>
+        </div>
+
+        {/* Step 8: Payouts Confirmed */}
+        <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+          <div className="text-[10px] font-mono text-slate-400 leading-tight">
+            8. Payouts Confirmed
+          </div>
+          <div className="text-xl font-bold font-mono text-emerald-400 mt-2">
+            ${sb.payoutsConfirmedUsd.toFixed(2)}
+          </div>
+          <div className="text-[9px] text-slate-400 mt-1">Verified on rail</div>
+        </div>
+      </div>
+
+      {/* Accounting Purity Footer */}
+      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400 flex flex-col md:flex-row items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>
+            <strong>Accounting Rule:</strong> Revenue remains $0.00 until BANK_RECEIVED is reconciled from official payment rail. No synthetic entries.
+          </span>
+        </div>
+        <div className="font-mono text-emerald-400 font-bold shrink-0">
+          BANK_RECEIVED: ${sb.bankReceivedUsd.toFixed(2)} USD
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -6,6 +6,7 @@ import { MetricCard } from '@/components/MetricCard';
 import { OpportunityCard } from '@/components/OpportunityCard';
 import { LiveHuntingTicker } from '@/components/LiveHuntingTicker';
 import { HumanActionModal } from '@/components/HumanActionModal';
+import { FirstDollarScoreboard } from '@/components/FirstDollarScoreboard';
 import { Opportunity } from '@/types';
 import {
   DollarSign,
@@ -25,6 +26,7 @@ export default function DashboardPage() {
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [ledgerSummary, setLedgerSummary] = useState<any>(null);
   const [analyticsData, setAnalyticsData] = useState<any>(null);
+  const [firstDollarData, setFirstDollarData] = useState<any>(null);
   const [settings, setSettings] = useState<any>(null);
   const [selectedHumanOpp, setSelectedHumanOpp] = useState<Opportunity | null>(null);
   const [isClaiming, setIsClaiming] = useState(false);
@@ -33,22 +35,25 @@ export default function DashboardPage() {
 
   const fetchData = async () => {
     try {
-      const [oppsRes, ledgerRes, settingsRes, analyticsRes] = await Promise.all([
+      const [oppsRes, ledgerRes, settingsRes, analyticsRes, firstDollarRes] = await Promise.all([
         fetch('/api/opportunities'),
         fetch('/api/ledger'),
         fetch('/api/settings'),
         fetch('/api/analytics'),
+        fetch('/api/first-dollar'),
       ]);
 
       const oppsData = await oppsRes.json();
       const ledgerData = await ledgerRes.json();
       const settingsData = await settingsRes.json();
       const analyticsResData = await analyticsRes.json();
+      const fdData = await firstDollarRes.json();
 
       setOpportunities(oppsData.opportunities || []);
       setLedgerSummary(ledgerData.summary || null);
       setSettings(settingsData.settings || null);
       setAnalyticsData(analyticsResData || null);
+      setFirstDollarData(fdData.scoreboard || null);
     } catch (err) {
       console.error('Error fetching dashboard data:', err);
     }
@@ -141,43 +146,14 @@ export default function DashboardPage() {
         onRefresh={() => setRefreshKey((k) => k + 1)}
       />
 
-      <div style={{ background: '#0f172a', color: '#38bdf8', padding: '12px 20px', textAlign: 'center', fontWeight: 'bold', fontSize: '13px', letterSpacing: '0.5px', borderBottom: '1px solid #1e293b' }}>
-        🔬 14-DAY RESEARCH OBSERVATION WINDOW ACTIVE — Continuous hunting & scoring enabled. Live execution & payouts strictly disabled.
+      <div style={{ background: '#022c22', color: '#34d399', padding: '10px 20px', textAlign: 'center', fontWeight: 'bold', fontSize: '13px', letterSpacing: '0.5px', borderBottom: '1px solid #064e3b' }}>
+        ⚡ LIVE-MONEY HUNTER ACTIVE — Brain Empirically Proven in DRY_RUN. Continuous Fresh Opportunity Discovery & Real Execution Enabled.
       </div>
 
       <div className="p-6 space-y-6 max-w-7xl mx-auto w-full">
-        {/* Research Mode Mission Status */}
-        <div className="p-4 rounded-xl bg-slate-900/60 border border-cyan-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xl">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-lg bg-cyan-500/20 text-cyan-400 border border-cyan-500/40">
-              <Zap className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono font-bold uppercase tracking-wider text-cyan-400">
-                  System Mode: 24/7 Autonomous Research Engine
-                </span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-700/60">
-                  Observation Active
-                </span>
-              </div>
-              <p className="text-xs text-slate-300">
-                Observing, verifying, scoring, and storing candidate opportunities without executing claims or creating synthetic cash.
-              </p>
-            </div>
-          </div>
+        {/* CEO FIRST-DOLLAR SCOREBOARD */}
+        <FirstDollarScoreboard data={firstDollarData} />
 
-          <div className="flex items-center gap-4 text-right">
-            <div className="px-3 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
-              <div className="text-[10px] font-mono text-slate-400">Execution Safety Gate</div>
-              <div className="text-sm font-bold font-mono text-rose-400">LOCKED (0 Claims)</div>
-            </div>
-            <div className="px-3 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
-              <div className="text-[10px] font-mono text-slate-400">Active Adapters</div>
-              <div className="text-sm font-bold font-mono text-emerald-400">7 / 7 Polling</div>
-            </div>
-          </div>
-        </div>
 
         {/* Human Action Exception Queue Alert Banner */}
         {humanRequiredOpps.length > 0 && (

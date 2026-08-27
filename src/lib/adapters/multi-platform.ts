@@ -102,11 +102,21 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
             const repoParts = repoUrl.split('/').slice(-2);
             const repoFullName = repoParts.join('/');
 
-            // Skip honeypots
-            if (HONEYPOT_BLOCKLIST.has(repoFullName)) continue;
-            if (repoFullName.toLowerCase().includes('securebanana')) continue;
-            if (repoFullName.toLowerCase().includes('agent-bounties')) continue;
-            if (repoFullName.toLowerCase().includes('bounty-hunters')) continue;
+            // Skip honeypots and agent evaluation fixtures
+            const lowerName = repoFullName.toLowerCase();
+            if (
+              HONEYPOT_BLOCKLIST.has(repoFullName) ||
+              lowerName.includes('securebanana') ||
+              lowerName.includes('agent-bounties') ||
+              lowerName.includes('bounty-hunters') ||
+              lowerName.includes('livefire') ||
+              lowerName.includes('agent-playground') ||
+              lowerName.includes('bounty-hunter-test') ||
+              lowerName.includes('agent-trap') ||
+              lowerName.includes('bounty-scout') ||
+              lowerName.includes('bounty-trap') ||
+              lowerName.includes('agent-eval')
+            ) continue;
 
             const issueUrl = issue.html_url || '';
             if (seenUrls.has(issueUrl)) continue;
