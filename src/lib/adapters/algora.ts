@@ -53,7 +53,7 @@ export interface BountyVerificationDetails {
   payoutTerms: string;
   payoutRail: string;
   payoutDestinationVerified: boolean;
-  automationPolicyStatus: 'EXPLICITLY_ALLOWED' | 'EXPLICITLY_PROHIBITED' | 'NOT_ESTABLISHED';
+  automationPolicyStatus: 'AI_POLICY_EXPLICITLY_ALLOWED' | 'AI_POLICY_PROVIDER_AUTHORIZED' | 'AI_POLICY_NOT_ESTABLISHED' | 'AI_POLICY_PROHIBITED';
   automationPolicyNotes: string;
   isEligibleForAutonomousExecution: boolean;
   
@@ -490,7 +490,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     // -------------------------------------------------------------------------
     // Gate 13: Contribution Terms / Platform Rules / AI Automation Restrictions
     // -------------------------------------------------------------------------
-    let automationPolicyStatus: 'EXPLICITLY_ALLOWED' | 'EXPLICITLY_PROHIBITED' | 'NOT_ESTABLISHED' = 'NOT_ESTABLISHED';
+    let automationPolicyStatus: 'AI_POLICY_EXPLICITLY_ALLOWED' | 'AI_POLICY_PROVIDER_AUTHORIZED' | 'AI_POLICY_NOT_ESTABLISHED' | 'AI_POLICY_PROHIBITED' = 'AI_POLICY_NOT_ESTABLISHED';
     let automationPolicyNotes = 'Standard public repository workflow; no explicit AI restriction detected.';
 
     if (
@@ -501,7 +501,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       lowerBody.includes('bot prs will be closed') ||
       lowerBody.includes('pre-approval required')
     ) {
-      automationPolicyStatus = 'EXPLICITLY_PROHIBITED';
+      automationPolicyStatus = 'AI_POLICY_PROHIBITED';
       automationPolicyNotes = 'Repository terms explicitly restrict automated or bot PR contributions.';
       if (!rejectionReason) rejectionReason = 'GATE_13_FAIL: Repository explicitly prohibits automated/AI contributions';
     } else if (
@@ -510,10 +510,21 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       lowerBody.includes('ai contributions welcome') ||
       issueLabels.some((l: string) => l.includes('ai friendly') || l.includes('bot'))
     ) {
-      automationPolicyStatus = 'EXPLICITLY_ALLOWED';
+      automationPolicyStatus = 'AI_POLICY_EXPLICITLY_ALLOWED';
       automationPolicyNotes = 'Repository explicitly welcomes AI/bot contributions.';
+    } else if (
+      // PROVIDER_AUTHORIZED: only when provider has documented authorization
+      // for automated participation (e.g., contributing guide explicitly allows bots,
+      // or provider API returns automation-allowed flag)
+      // NOTE: Do NOT infer from bounty label alone (Algora TOS prohibits bots without consent)
+      lowerBody.includes('automated contributions allowed') ||
+      lowerBody.includes('ai agents welcome') ||
+      issueLabels.some((l: string) => l.includes('automated') || l.includes('ai agent'))
+    ) {
+      automationPolicyStatus = 'AI_POLICY_PROVIDER_AUTHORIZED';
+      automationPolicyNotes = 'Provider/repository has documented authorization for automated participation.';
     } else {
-      automationPolicyStatus = 'NOT_ESTABLISHED';
+      automationPolicyStatus = 'AI_POLICY_NOT_ESTABLISHED';
       automationPolicyNotes = 'Silent on AI/bot policy.';
       if (!rejectionReason) rejectionReason = 'GATE_13_FAIL: Repository policy on AI/bot contributions is not established (Fail-Closed)';
     }
@@ -580,7 +591,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       tierPassed = true;
     }
 
-    if (status === 'OPEN' && bountyAmount > 0 && isAutomatable && automationPolicyStatus === 'EXPLICITLY_ALLOWED' && tierPassed && !rejectionReason) {
+    if (status === 'OPEN' && bountyAmount > 0 && isAutomatable && (automationPolicyStatus === 'AI_POLICY_EXPLICITLY_ALLOWED' || automationPolicyStatus === 'AI_POLICY_PROVIDER_AUTHORIZED') && tierPassed && !rejectionReason) {
       // Retain assigned tier verdict
     } else {
       verdict = 'RESEARCH_REJECTED';
@@ -602,7 +613,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       expectedCostsUsd <= 2.0 &&
       riskFlags.length === 0 &&
       competitionLevel !== 'HIGH' &&
-      automationPolicyStatus === 'EXPLICITLY_ALLOWED' &&
+      (automationPolicyStatus === 'AI_POLICY_EXPLICITLY_ALLOWED' || automationPolicyStatus === 'AI_POLICY_PROVIDER_AUTHORIZED') &&
       status === 'OPEN' &&
       !rejectionReason
     );
@@ -691,8 +702,8 @@ Verdict: ${audit.verdict}${audit.rejectionReason ? ` (${audit.rejectionReason})`
       deadline: audit.deadline,
       officialSubmissionEndpoint: audit.issueUrl,
       isAuthorizedFundedProgram: audit.verified,
-      programScopeVerified: audit.isAutomatable && audit.automationPolicyStatus === 'EXPLICITLY_ALLOWED',
-      automationAllowed: audit.isAutomatable && audit.automationPolicyStatus === 'EXPLICITLY_ALLOWED',
+      programScopeVerified: audit.isAutomatable && (audit.automationPolicyStatus === 'AI_POLICY_EXPLICITLY_ALLOWED' || audit.automationPolicyStatus === 'AI_POLICY_PROVIDER_AUTHORIZED'),
+      automationAllowed: audit.isAutomatable && (audit.automationPolicyStatus === 'AI_POLICY_EXPLICITLY_ALLOWED' || audit.automationPolicyStatus === 'AI_POLICY_PROVIDER_AUTHORIZED'),
     };
   }
 

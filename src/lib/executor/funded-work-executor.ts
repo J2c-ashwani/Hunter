@@ -14,6 +14,7 @@ import { SandboxManager } from './sandbox-manager';
 import { RepositoryAnalyzer } from './repository-analyzer';
 import { TestRunner } from './test-runner';
 import { DiffSafetyAuditor } from './diff-safety-auditor';
+import { AICodeSolver } from './ai-code-solver';
 import { IssueSolver, CodePatch } from './issue-solver';
 import { GitHubContributionClient } from './github-contribution-client';
 import { ProviderClaimClient } from './provider-claim-client';
@@ -23,6 +24,7 @@ import { Opportunity, PullRequestProof } from '@/types';
 export interface ExecutorRunOptions {
   opportunityId: string;
   forcedMode?: 'DRY_RUN' | 'LIVE';
+  /** @deprecated Use AICodeSolver internally. Kept only for backward-compatible tests. */
   testPatches?: CodePatch[];
   testRegressionCode?: { path: string; code: string };
 }
@@ -140,8 +142,14 @@ export class FundedWorkExecutor {
       // 9. Transition Status -> SOLVING
       await db.execute("UPDATE opportunities SET status = 'SOLVING', updated_at = ? WHERE id = ?", [now, opp.id]);
 
-      // 10. Solve Issue & Apply Patches
+      // 10. Solve Issue — AI Code Solver (The Brain)
+      // Legacy fallback: if testPatches are explicitly provided (backward compat tests), use them.
+      // Production path: call AICodeSolver to read the issue, analyze the repo, and generate patches via Gemini.
+      let appliedPatches: CodePatch[] = [];
+      let regressionTestFromSolver: { path: string; code: string } | undefined;
+
       if (options.testPatches && options.testPatches.length > 0) {
+        // Legacy backward-compatible path for existing tests
         const patchResult = await IssueSolver.applyPatches(workspaceDir, options.testPatches);
         if (!patchResult.success) {
           return {
@@ -151,14 +159,43 @@ export class FundedWorkExecutor {
             durationMs: Date.now() - startTime,
           };
         }
+        appliedPatches = options.testPatches;
+      } else {
+        // Production path: AI Code Solver generates and applies patches
+        const issueContext = {
+          title: opp.title || '',
+          body: opp.description || opp.status_reason || '',
+          issueUrl: opp.source_url || '',
+          owner,
+          repo,
+          issueNumber,
+        };
+
+        const solveResult = await AICodeSolver.solveIssue(issueContext, workspaceDir, repoAnalysis);
+        if (!solveResult.success) {
+          await db.execute("UPDATE opportunities SET status = 'EXECUTION_FAILED', status_reason = ?, updated_at = ? WHERE id = ?", [
+            `AI solver failed after ${solveResult.attemptsUsed} attempts (cost: $${solveResult.totalCostUsd.toFixed(4)}): ${solveResult.error}`,
+            now,
+            opp.id,
+          ]);
+          return {
+            success: false,
+            stageReached: 'SOLVING',
+            error: `AI solver failed: ${solveResult.error}`,
+            durationMs: Date.now() - startTime,
+          };
+        }
+        appliedPatches = solveResult.patches;
+        regressionTestFromSolver = solveResult.regressionTest;
       }
 
-      // 11. Author Regression Test
-      if (options.testRegressionCode) {
+      // 11. Author Regression Test (from AI solver or explicit option)
+      const regressionCode = options.testRegressionCode || regressionTestFromSolver;
+      if (regressionCode) {
         await IssueSolver.createRegressionTest(
           workspaceDir,
-          options.testRegressionCode.path,
-          options.testRegressionCode.code
+          regressionCode.path,
+          regressionCode.code
         );
       }
 

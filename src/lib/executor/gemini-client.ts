@@ -1,0 +1,224 @@
+/**
+ * Gemini API Client (Thin HTTP, No SDK Dependency)
+ * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ *
+ * Responsibilities:
+ * 1. Calls Google Gemini REST API for code generation.
+ * 2. Uses GEMINI_API_KEY from host environment (NEVER from sandbox).
+ * 3. Enforces timeout, token limits, and cost tracking.
+ * 4. Supports model escalation: gemini-2.5-flash → gemini-2.5-pro.
+ */
+
+export interface GeminiRequestOptions {
+  model?: 'gemini-2.5-flash' | 'gemini-2.5-pro';
+  maxOutputTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}
+
+export interface GeminiResponse {
+  success: boolean;
+  text: string;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  estimatedCostUsd: number;
+  error?: string;
+  durationMs: number;
+}
+
+export class GeminiClient {
+  // Approximate cost per 1M tokens (as of 2026)
+  private static readonly COST_PER_1M_INPUT: Record<string, number> = {
+    'gemini-2.5-flash': 0.15,
+    'gemini-2.5-pro': 1.25,
+  };
+  private static readonly COST_PER_1M_OUTPUT: Record<string, number> = {
+    'gemini-2.5-flash': 0.60,
+    'gemini-2.5-pro': 10.00,
+  };
+
+  // Cumulative cost tracker for the current process lifetime
+  private static cumulativeCostUsd = 0;
+  private static readonly MAX_COST_PER_BOUNTY_USD = 0.50;
+
+  public static getCumulativeCost(): number {
+    return this.cumulativeCostUsd;
+  }
+
+  public static resetCostTracker(): void {
+    this.cumulativeCostUsd = 0;
+  }
+
+  /**
+   * Calls Gemini API with a text prompt and returns the generated response.
+   */
+  public static async generateContent(
+    prompt: string,
+    options: GeminiRequestOptions = {}
+  ): Promise<GeminiResponse> {
+    const startTime = Date.now();
+    const model = options.model || 'gemini-2.5-flash';
+    const maxOutputTokens = options.maxOutputTokens || 8192;
+    const temperature = options.temperature ?? 0.2;
+    const timeoutMs = options.timeoutMs || 120000;
+
+    // Cost guard: refuse if cumulative cost exceeds budget
+    if (this.cumulativeCostUsd >= this.MAX_COST_PER_BOUNTY_USD) {
+      return {
+        success: false,
+        text: '',
+        model,
+        promptTokens: 0,
+        completionTokens: 0,
+        estimatedCostUsd: 0,
+        error: `COST_LIMIT_EXCEEDED: Cumulative API spend ($${this.cumulativeCostUsd.toFixed(4)}) exceeds per-bounty cap ($${this.MAX_COST_PER_BOUNTY_USD}).`,
+        durationMs: Date.now() - startTime,
+      };
+    }
+
+    const geminiKey = process.env.GEMINI_API_KEY;
+    const openaiKey = process.env.OPENAI_API_KEY;
+
+    if (!geminiKey && !openaiKey) {
+      return {
+        success: false,
+        text: '',
+        model,
+        promptTokens: 0,
+        completionTokens: 0,
+        estimatedCostUsd: 0,
+        error: 'Neither GEMINI_API_KEY nor OPENAI_API_KEY is configured in host environment.',
+        durationMs: Date.now() - startTime,
+      };
+    }
+
+    // Prefer OpenAI if OPENAI_API_KEY is set, or if geminiKey is not set
+    if (openaiKey && (!geminiKey || openaiKey.startsWith('sk-'))) {
+      const openAiModel = model.includes('pro') ? 'gpt-4o' : 'gpt-4o-mini';
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${openaiKey}`,
+          },
+          body: JSON.stringify({
+            model: openAiModel,
+            messages: [{ role: 'user', content: prompt }],
+            temperature,
+            max_tokens: maxOutputTokens,
+          }),
+          signal: controller.signal,
+        });
+
+        clearTimeout(timer);
+
+        if (res.ok) {
+          const data = await res.json();
+          const text = data.choices?.[0]?.message?.content || '';
+          const promptTokens = data.usage?.prompt_tokens || 0;
+          const completionTokens = data.usage?.completion_tokens || 0;
+          const estCost = (promptTokens / 1_000_000) * 0.15 + (completionTokens / 1_000_000) * 0.60;
+          this.cumulativeCostUsd += estCost;
+
+          return {
+            success: true,
+            text,
+            model: openAiModel,
+            promptTokens,
+            completionTokens,
+            estimatedCostUsd: Number(estCost.toFixed(6)),
+            durationMs: Date.now() - startTime,
+          };
+        }
+      } catch (e: any) {
+        // Fall back to Gemini if OpenAI fails
+      }
+    }
+
+    // Gemini API call
+    const activeGeminiModel = model.includes('pro') ? 'gemini-pro-latest' : 'gemini-2.5-flash';
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${activeGeminiModel}:generateContent?key=${geminiKey}`;
+
+    const body = JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        maxOutputTokens,
+        temperature,
+      },
+    });
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        signal: controller.signal,
+      });
+
+      clearTimeout(timer);
+
+      if (!res.ok) {
+        const errText = await res.text();
+        return {
+          success: false,
+          text: '',
+          model,
+          promptTokens: 0,
+          completionTokens: 0,
+          estimatedCostUsd: 0,
+          error: `Gemini API error (${res.status}): ${errText.slice(0, 500)}`,
+          durationMs: Date.now() - startTime,
+        };
+      }
+
+      const data = await res.json();
+
+      // Extract text from response
+      const candidate = data.candidates?.[0];
+      const text = candidate?.content?.parts?.[0]?.text || '';
+
+      // Extract token usage
+      const usage = data.usageMetadata || {};
+      const promptTokens = usage.promptTokenCount || 0;
+      const completionTokens = usage.candidatesTokenCount || usage.totalTokenCount
+        ? (usage.totalTokenCount || 0) - promptTokens
+        : 0;
+
+      // Calculate cost
+      const inputCost = (promptTokens / 1_000_000) * (this.COST_PER_1M_INPUT[model] || 0.15);
+      const outputCost = (completionTokens / 1_000_000) * (this.COST_PER_1M_OUTPUT[model] || 0.60);
+      const estimatedCostUsd = Number((inputCost + outputCost).toFixed(6));
+
+      this.cumulativeCostUsd += estimatedCostUsd;
+
+      return {
+        success: true,
+        text,
+        model,
+        promptTokens,
+        completionTokens,
+        estimatedCostUsd,
+        durationMs: Date.now() - startTime,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        text: '',
+        model,
+        promptTokens: 0,
+        completionTokens: 0,
+        estimatedCostUsd: 0,
+        error: `Gemini API request failed: ${err.message}`,
+        durationMs: Date.now() - startTime,
+      };
+    }
+  }
+}

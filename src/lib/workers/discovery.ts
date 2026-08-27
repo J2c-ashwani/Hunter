@@ -208,10 +208,11 @@ export class DiscoveryWorker {
           let automationStatus = 'RESEARCH_ONLY';
           const hasRealReward = candidate.claimedRewardAmount > 0;
           const isFundedProgram = candidate.isAuthorizedFundedProgram === true;
+          const isAutomationPermitted = candidate.automationAllowed === true;
           const isEligible = eligibility.status === 'ELIGIBLE' || eligibility.status === 'UNVERIFIED';
           const isNotScam = verification.legitimacyScore > 20;
 
-          if (hasRealReward && isFundedProgram && isEligible && isNotScam) {
+          if (hasRealReward && isFundedProgram && isAutomationPermitted && isEligible && isNotScam) {
             automationStatus = 'AUTOMATION_ALLOWED';
             status = 'READY';
           } else if (hasRealReward && isNotScam) {

@@ -47,7 +47,7 @@ describe('Branch B Circuit Breakers', () => {
   });
 
   describe('c. Gate 13 Tri-State & Evidence Traceability', () => {
-    it('EXPLICITLY_ALLOWED requires exact stored evidence', async () => {
+    it('AI_POLICY_EXPLICITLY_ALLOWED requires exact stored evidence', async () => {
       const adapter = new AlgoraFundedIssueAdapter();
       const audit = await adapter['verifyCandidateThirteenGates']({
         issueUrl: 'https://github.com/owner/repo/issues/1',
@@ -58,11 +58,26 @@ describe('Branch B Circuit Breakers', () => {
         issueData: { title: 'bug', body: 'ai friendly', state: 'open', labels: [] },
         initialBountyAmount: 50
       });
-      expect(audit?.automationPolicyStatus).toBe('EXPLICITLY_ALLOWED');
+      expect(audit?.automationPolicyStatus).toBe('AI_POLICY_EXPLICITLY_ALLOWED');
       expect(audit?.automationPolicyNotes).toContain('welcomes AI/bot');
     });
 
-    it('EXPLICITLY_PROHIBITED triggers a hard rejection', async () => {
+    it('AI_POLICY_PROVIDER_AUTHORIZED requires documented provider authorization', async () => {
+      const adapter = new AlgoraFundedIssueAdapter();
+      const audit = await adapter['verifyCandidateThirteenGates']({
+        issueUrl: 'https://github.com/owner/repo/issues/1b',
+        repoOwner: 'owner', repoName: 'repo', issueNumber: '1b',
+        bountyProvider: 'Algora', bountyUrl: 'https://algora.io',
+        githubHeaders: {},
+        initialFundingEvidence: 'provider-page funding evidence verified',
+        issueData: { title: 'bug', body: 'automated contributions allowed', state: 'open', labels: [] },
+        initialBountyAmount: 50
+      });
+      expect(audit?.automationPolicyStatus).toBe('AI_POLICY_PROVIDER_AUTHORIZED');
+      expect(audit?.automationPolicyNotes).toContain('documented authorization');
+    });
+
+    it('AI_POLICY_PROHIBITED triggers a hard rejection', async () => {
       const adapter = new AlgoraFundedIssueAdapter();
       const audit = await adapter['verifyCandidateThirteenGates']({
         issueUrl: 'https://github.com/owner/repo/issues/2',
@@ -73,11 +88,11 @@ describe('Branch B Circuit Breakers', () => {
         issueData: { title: 'bug', body: 'no bots allowed', state: 'open', labels: [] },
         initialBountyAmount: 50
       });
-      expect(audit?.automationPolicyStatus).toBe('EXPLICITLY_PROHIBITED');
+      expect(audit?.automationPolicyStatus).toBe('AI_POLICY_PROHIBITED');
       expect(audit?.rejectionReason).toContain('GATE_13_FAIL');
     });
 
-    it('NOT_ESTABLISHED (silence) triggers a hard fail-closed rejection', async () => {
+    it('AI_POLICY_NOT_ESTABLISHED (silence) triggers a hard fail-closed rejection', async () => {
       const adapter = new AlgoraFundedIssueAdapter();
       const audit = await adapter['verifyCandidateThirteenGates']({
         issueUrl: 'https://github.com/owner/repo/issues/3',
@@ -88,7 +103,7 @@ describe('Branch B Circuit Breakers', () => {
         issueData: { title: 'bug', body: 'just a normal issue', state: 'open', labels: [] },
         initialBountyAmount: 50
       });
-      expect(audit?.automationPolicyStatus).toBe('NOT_ESTABLISHED');
+      expect(audit?.automationPolicyStatus).toBe('AI_POLICY_NOT_ESTABLISHED');
       expect(audit?.rejectionReason).toContain('GATE_13_FAIL');
     });
   });

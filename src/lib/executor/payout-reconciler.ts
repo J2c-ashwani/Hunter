@@ -32,14 +32,35 @@ export class PayoutReconciler {
     `) as any[];
 
     let reconciledCount = 0;
+    let pendingVerificationCount = 0;
     let totalBankReceivedUsd = 0;
     const now = new Date().toISOString();
 
     for (const c of mergedClaims) {
-      // In production, check provider payout API / PayPal transaction ID
-      // If transaction reference is verified:
-      const txRef = `PAYPAL-TX-${Date.now().toString(36).toUpperCase()}`;
+      const verifiedExternalTxId = c.payout_transaction_id;
 
+      // STRICT ZERO-TRUST: We only advance to BANK_RECEIVED if an authentic external transaction ID exists
+      if (!verifiedExternalTxId) {
+        // Transition to PAYOUT_PENDING_VERIFICATION without fabricating any transaction ID
+        await db.execute(`
+          UPDATE opportunities
+          SET status = 'PAYOUT_PENDING_VERIFICATION',
+              status_reason = 'PR merged upstream. Awaiting external payment rail confirmation.',
+              updated_at = ?
+          WHERE id = ?
+        `, [now, c.opportunity_id]);
+
+        await db.execute(`
+          UPDATE opportunity_claims
+          SET reconciliation_status = 'AWAITING_PAYOUT_VERIFICATION'
+          WHERE id = ?
+        `, [c.claim_id]);
+
+        pendingVerificationCount++;
+        continue;
+      }
+
+      // External transaction ID is verified:
       // 1. Advance Opportunity to BANK_RECEIVED
       await db.execute(`
         UPDATE opportunities
@@ -48,7 +69,7 @@ export class PayoutReconciler {
             status_reason = 'Payout confirmed and received in bank/PayPal account.',
             updated_at = ?
         WHERE id = ?
-      `, [txRef, now, c.opportunity_id]);
+      `, [verifiedExternalTxId, now, c.opportunity_id]);
 
       // 2. Advance Claim to SUCCESS / SETTLED
       await db.execute(`
@@ -57,7 +78,7 @@ export class PayoutReconciler {
             reconciliation_status = 'MATCHED_CONFIRMED',
             payout_transaction_id = ?
         WHERE id = ?
-      `, [txRef, c.claim_id]);
+      `, [verifiedExternalTxId, c.claim_id]);
 
       // 3. ONLY NOW record realized cash in financial_ledger
       await LedgerEngine.recordEntry({
@@ -69,8 +90,8 @@ export class PayoutReconciler {
         currency: c.reward_currency || 'USD',
         payoutMethod: c.payout_method as PayoutMethodType,
         purposeCode: c.payout_purpose_code || 'P0802',
-        externalReference: c.external_reference || txRef,
-        notes: `Realized cash settlement confirmed on ${c.payout_method} [Tx: ${txRef}]`,
+        externalReference: c.external_reference || verifiedExternalTxId,
+        notes: `Realized cash settlement confirmed on ${c.payout_method} [Tx: ${verifiedExternalTxId}]`,
       });
 
       reconciledCount++;
