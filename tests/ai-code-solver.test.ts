@@ -108,21 +108,27 @@ describe('AI Code Solver (The Brain)', () => {
   });
 
   describe('3. Model Selection & Escalation', () => {
-    it('uses gemini-2.5-flash for attempts 1 and 2', () => {
+    it('uses gemini-3.6-flash for attempts 1 and 2', () => {
       const m1 = (AICodeSolver as any).selectModel(1, 100);
       const m2 = (AICodeSolver as any).selectModel(2, 100);
-      expect(m1).toBe('gemini-2.5-flash');
-      expect(m2).toBe('gemini-2.5-flash');
+      expect(m1).toBe('gemini-3.6-flash');
+      expect(m2).toBe('gemini-3.6-flash');
     });
 
-    it('escalates to gemini-2.5-pro on attempt 3 for bounties >= $40', () => {
+    it('escalates to gemini-3.1-pro-preview on attempt 3 for bounties >= $40', () => {
       const m3High = (AICodeSolver as any).selectModel(3, 50);
-      expect(m3High).toBe('gemini-2.5-pro');
+      expect(m3High).toBe('gemini-3.1-pro-preview');
     });
 
-    it('stays on gemini-2.5-flash on attempt 3 for cheap bounties (< $40)', () => {
+    it('stays on gemini-3.6-flash on attempt 3 for cheap bounties (< $40)', () => {
       const m3Low = (AICodeSolver as any).selectModel(3, 20);
-      expect(m3Low).toBe('gemini-2.5-flash');
+      expect(m3Low).toBe('gemini-3.6-flash');
+    });
+
+    it('scales AI budget dynamically based on bounty reward amount', () => {
+      expect(GeminiClient.calculateMaxBudget(20)).toBe(0.50);
+      expect(GeminiClient.calculateMaxBudget(50)).toBe(1.00);
+      expect(GeminiClient.calculateMaxBudget(100)).toBe(2.00);
     });
   });
 

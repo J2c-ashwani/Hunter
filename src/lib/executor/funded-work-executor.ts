@@ -171,7 +171,12 @@ export class FundedWorkExecutor {
           issueNumber,
         };
 
-        const solveResult = await AICodeSolver.solveIssue(issueContext, workspaceDir, repoAnalysis);
+        const solveResult = await AICodeSolver.solveIssue(
+          issueContext,
+          workspaceDir,
+          repoAnalysis,
+          Number(opp.reward_amount) || 0
+        );
         if (!solveResult.success) {
           await db.execute("UPDATE opportunities SET status = 'EXECUTION_FAILED', status_reason = ?, updated_at = ? WHERE id = ?", [
             `AI solver failed after ${solveResult.attemptsUsed} attempts (cost: $${solveResult.totalCostUsd.toFixed(4)}): ${solveResult.error}`,

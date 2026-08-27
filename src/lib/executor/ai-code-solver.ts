@@ -78,7 +78,8 @@ export class AICodeSolver {
   public static async solveIssue(
     issue: IssueContext,
     workspaceDir: string,
-    repoAnalysis: RepoAnalysisResult
+    repoAnalysis: RepoAnalysisResult,
+    bountyUsd?: number
   ): Promise<AICodeSolverResult> {
     GeminiClient.resetCostTracker();
 
@@ -91,9 +92,15 @@ export class AICodeSolver {
     let lastError = '';
 
     for (let attempt = 1; attempt <= this.MAX_ATTEMPTS; attempt++) {
-      // Determine model based on escalation strategy
-      const model = this.selectModel(attempt, 0); // bounty amount checked at caller level
-      const options: GeminiRequestOptions = { model, temperature: 0.2, maxOutputTokens: 8192 };
+      // Determine model based on escalation strategy & dynamic budget
+      const model = this.selectModel(attempt, bountyUsd || 0);
+      const budgetCap = GeminiClient.calculateMaxBudget(bountyUsd || 25);
+      const options: GeminiRequestOptions = {
+        model,
+        temperature: 0.2,
+        maxOutputTokens: 8192,
+        maxCostBudgetUsd: budgetCap,
+      };
 
       // Build prompt
       let prompt: string;
@@ -188,11 +195,11 @@ export class AICodeSolver {
   private static selectModel(
     attempt: number,
     bountyUsd: number
-  ): 'gemini-2.5-flash' | 'gemini-2.5-pro' {
+  ): 'gemini-3.6-flash' | 'gemini-3.1-pro-preview' {
     if (attempt >= 3 && bountyUsd >= this.PRO_ESCALATION_MIN_BOUNTY_USD) {
-      return 'gemini-2.5-pro';
+      return 'gemini-3.1-pro-preview';
     }
-    return 'gemini-2.5-flash';
+    return 'gemini-3.6-flash';
   }
 
   /**

@@ -10,10 +10,11 @@
  */
 
 export interface GeminiRequestOptions {
-  model?: 'gemini-2.5-flash' | 'gemini-2.5-pro';
+  model?: 'gemini-3.6-flash' | 'gemini-2.5-flash' | 'gemini-2.5-pro' | 'gemini-3.1-pro-preview' | string;
   maxOutputTokens?: number;
   temperature?: number;
   timeoutMs?: number;
+  maxCostBudgetUsd?: number;
 }
 
 export interface GeminiResponse {
@@ -30,17 +31,32 @@ export interface GeminiResponse {
 export class GeminiClient {
   // Approximate cost per 1M tokens (as of 2026)
   private static readonly COST_PER_1M_INPUT: Record<string, number> = {
+    'gemini-3.6-flash': 0.15,
     'gemini-2.5-flash': 0.15,
     'gemini-2.5-pro': 1.25,
+    'gemini-3.1-pro-preview': 1.25,
   };
   private static readonly COST_PER_1M_OUTPUT: Record<string, number> = {
+    'gemini-3.6-flash': 0.60,
     'gemini-2.5-flash': 0.60,
     'gemini-2.5-pro': 10.00,
+    'gemini-3.1-pro-preview': 10.00,
   };
 
   // Cumulative cost tracker for the current process lifetime
   private static cumulativeCostUsd = 0;
-  private static readonly MAX_COST_PER_BOUNTY_USD = 0.50;
+  private static readonly DEFAULT_MAX_COST_USD = 0.50;
+
+  /**
+   * Calculates a dynamic AI spend cap based on bounty value.
+   * e.g., $20 bounty -> $0.50 cap; $50 bounty -> $1.00 cap; $100 bounty -> $2.00 cap.
+   */
+  public static calculateMaxBudget(bountyUsd: number, allowedCostPct = 0.02, absoluteCap = 5.0): number {
+    if (!bountyUsd || bountyUsd <= 0) return 0.50;
+    // Scale dynamically: min $0.50 floor for $5-$25 bounties, scales up to $2.00 for $100 bounties
+    const scaled = Math.max(0.50, (bountyUsd / 100) * 2.0);
+    return Math.min(absoluteCap, Number(scaled.toFixed(2)));
+  }
 
   public static getCumulativeCost(): number {
     return this.cumulativeCostUsd;
@@ -58,13 +74,14 @@ export class GeminiClient {
     options: GeminiRequestOptions = {}
   ): Promise<GeminiResponse> {
     const startTime = Date.now();
-    const model = options.model || 'gemini-2.5-flash';
+    const model = options.model || 'gemini-3.6-flash';
     const maxOutputTokens = options.maxOutputTokens || 8192;
     const temperature = options.temperature ?? 0.2;
     const timeoutMs = options.timeoutMs || 120000;
+    const budgetCap = options.maxCostBudgetUsd || this.DEFAULT_MAX_COST_USD;
 
     // Cost guard: refuse if cumulative cost exceeds budget
-    if (this.cumulativeCostUsd >= this.MAX_COST_PER_BOUNTY_USD) {
+    if (this.cumulativeCostUsd >= budgetCap) {
       return {
         success: false,
         text: '',
@@ -72,7 +89,7 @@ export class GeminiClient {
         promptTokens: 0,
         completionTokens: 0,
         estimatedCostUsd: 0,
-        error: `COST_LIMIT_EXCEEDED: Cumulative API spend ($${this.cumulativeCostUsd.toFixed(4)}) exceeds per-bounty cap ($${this.MAX_COST_PER_BOUNTY_USD}).`,
+        error: `COST_LIMIT_EXCEEDED: Cumulative API spend ($${this.cumulativeCostUsd.toFixed(4)}) exceeds per-bounty cap ($${budgetCap.toFixed(2)}).`,
         durationMs: Date.now() - startTime,
       };
     }
@@ -141,7 +158,7 @@ export class GeminiClient {
     }
 
     // Gemini API call
-    const activeGeminiModel = model.includes('pro') ? 'gemini-pro-latest' : 'gemini-2.5-flash';
+    const activeGeminiModel = model.includes('pro') ? 'gemini-3.1-pro-preview' : 'gemini-3.6-flash';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${activeGeminiModel}:generateContent?key=${geminiKey}`;
 
     const body = JSON.stringify({
