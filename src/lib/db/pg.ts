@@ -24,9 +24,10 @@ export function getPgPool(): Pool {
   poolInstance = new Pool({
     connectionString,
     ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
-    max: parseInt(process.env.DB_POOL_MAX || '10', 10),
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 8000,
+    max: parseInt(process.env.DB_POOL_MAX || '5', 10),
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 30000,
+    allowExitOnIdle: true,
   });
 
   poolInstance.on('error', (err) => {
@@ -265,39 +266,39 @@ export async function initPgSchema(): Promise<void> {
     console.log('[PostgreSQL] Schema initialized successfully.');
 
     // Migration: add new columns
-    await pool.query(`ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS research_enabled BOOLEAN NOT NULL DEFAULT TRUE`);
-    await pool.query(`ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS execution_emergency_stop BOOLEAN NOT NULL DEFAULT TRUE`);
+    await client.query(`ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS research_enabled BOOLEAN NOT NULL DEFAULT TRUE`);
+    await client.query(`ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS execution_emergency_stop BOOLEAN NOT NULL DEFAULT TRUE`);
 
     // Copy emergency_stop value to execution_emergency_stop if emergency_stop column still exists
     try {
-      await pool.query(`UPDATE system_settings SET execution_emergency_stop = emergency_stop WHERE execution_emergency_stop IS NULL OR execution_emergency_stop = TRUE`);
-      await pool.query(`ALTER TABLE system_settings DROP COLUMN IF EXISTS emergency_stop`);
+      await client.query(`UPDATE system_settings SET execution_emergency_stop = emergency_stop WHERE execution_emergency_stop IS NULL OR execution_emergency_stop = TRUE`);
+      await client.query(`ALTER TABLE system_settings DROP COLUMN IF EXISTS emergency_stop`);
     } catch (e) {
       // Column may already be dropped — safe to ignore
     }
 
     // Add scan telemetry columns to source_adapters
-    await pool.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_status VARCHAR(32)`);
-    await pool.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_duration_ms INTEGER DEFAULT 0`);
-    await pool.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_candidates_found INTEGER DEFAULT 0`);
-    await pool.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_error TEXT`);
+    await client.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_status VARCHAR(32)`);
+    await client.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_duration_ms INTEGER DEFAULT 0`);
+    await client.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_candidates_found INTEGER DEFAULT 0`);
+    await client.query(`ALTER TABLE source_adapters ADD COLUMN IF NOT EXISTS last_scan_error TEXT`);
 
     // Schema parity migrations for opportunities, claims, ledger
-    await pool.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS payout_purpose_code VARCHAR(16) NOT NULL DEFAULT 'P0802'`);
-    await pool.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS external_submission_endpoint TEXT`);
-    await pool.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS external_reference VARCHAR(255)`);
-    await pool.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS payout_transaction_id VARCHAR(255)`);
-    await pool.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS external_submission_endpoint TEXT`);
-    await pool.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS external_reference VARCHAR(255)`);
-    await pool.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS payout_transaction_id VARCHAR(255)`);
-    await pool.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS reconciliation_status VARCHAR(32) NOT NULL DEFAULT 'UNRECONCILED'`);
-    await pool.query(`ALTER TABLE financial_ledger ADD COLUMN IF NOT EXISTS external_reference VARCHAR(255)`);
-    await pool.query(`ALTER TABLE financial_ledger ADD COLUMN IF NOT EXISTS payout_transaction_id VARCHAR(255)`);
-    await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS autonomous_completed_count INTEGER NOT NULL DEFAULT 0`);
-    await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS autonomous_completion_rate NUMERIC(5, 2) NOT NULL DEFAULT 0.0`);
-    await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS paypal_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
-    await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS bank_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
-    await pool.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS platform_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
+    await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS payout_purpose_code VARCHAR(16) NOT NULL DEFAULT 'P0802'`);
+    await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS external_submission_endpoint TEXT`);
+    await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS external_reference VARCHAR(255)`);
+    await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS payout_transaction_id VARCHAR(255)`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS external_submission_endpoint TEXT`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS external_reference VARCHAR(255)`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS payout_transaction_id VARCHAR(255)`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS reconciliation_status VARCHAR(32) NOT NULL DEFAULT 'UNRECONCILED'`);
+    await client.query(`ALTER TABLE financial_ledger ADD COLUMN IF NOT EXISTS external_reference VARCHAR(255)`);
+    await client.query(`ALTER TABLE financial_ledger ADD COLUMN IF NOT EXISTS payout_transaction_id VARCHAR(255)`);
+    await client.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS autonomous_completed_count INTEGER NOT NULL DEFAULT 0`);
+    await client.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS autonomous_completion_rate NUMERIC(5, 2) NOT NULL DEFAULT 0.0`);
+    await client.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS paypal_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
+    await client.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS bank_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
+    await client.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS platform_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
 
     // ══════════════════════════════════════════════════════════════════
     // SALES ENGINE SCHEMA (Isolated from Hunter — separate tables)

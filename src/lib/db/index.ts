@@ -45,26 +45,8 @@ function toNumberedParams(sql: string): string {
 // ── PostgreSQL Client (Production) ────────────────────────────────
 
 function createPgClient(): DbClient {
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) {
-    throw new Error(
-      '[FATAL] DATABASE_URL is not configured. PostgreSQL is required in production. ' +
-      'No SQLite fallback. System cannot start. Fail closed.'
-    );
-  }
-
-  pgPool = new Pool({
-    connectionString,
-    ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
-    max: parseInt(process.env.DB_POOL_MAX || '5', 10),
-    idleTimeoutMillis: 10000,       // Release idle connections faster (Supabase drops them)
-    connectionTimeoutMillis: 15000,  // More time for Supabase pooler cold starts
-    allowExitOnIdle: true,           // Let pool shrink to 0 when idle
-  });
-
-  pgPool.on('error', (err) => {
-    console.error('[PostgreSQL Pool Error]', err.message);
-  });
+  const { getPgPool } = require('./pg');
+  const pool = getPgPool();
 
   let schemaReady = false;
   let schemaPromise: Promise<void> | null = null;
@@ -85,22 +67,22 @@ function createPgClient(): DbClient {
   return {
     async query(sql: string, params: any[] = []): Promise<any[]> {
       await ensureSchema();
-      const result = await pgPool!.query(toNumberedParams(sql), params);
+      const result = await pool.query(toNumberedParams(sql), params);
       return result.rows;
     },
     async queryOne(sql: string, params: any[] = []): Promise<any | null> {
       await ensureSchema();
-      const result = await pgPool!.query(toNumberedParams(sql), params);
+      const result = await pool.query(toNumberedParams(sql), params);
       return result.rows[0] || null;
     },
     async execute(sql: string, params: any[] = []): Promise<{ rowCount: number }> {
       await ensureSchema();
-      const result = await pgPool!.query(toNumberedParams(sql), params);
+      const result = await pool.query(toNumberedParams(sql), params);
       return { rowCount: result.rowCount || 0 };
     },
     async exec(sql: string): Promise<void> {
       await ensureSchema();
-      await pgPool!.query(sql);
+      await pool.query(sql);
     },
   };
 }
