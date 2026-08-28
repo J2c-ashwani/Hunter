@@ -56,9 +56,10 @@ function createPgClient(): DbClient {
   pgPool = new Pool({
     connectionString,
     ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
-    max: parseInt(process.env.DB_POOL_MAX || '10', 10),
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 8000,
+    max: parseInt(process.env.DB_POOL_MAX || '5', 10),
+    idleTimeoutMillis: 10000,       // Release idle connections faster (Supabase drops them)
+    connectionTimeoutMillis: 15000,  // More time for Supabase pooler cold starts
+    allowExitOnIdle: true,           // Let pool shrink to 0 when idle
   });
 
   pgPool.on('error', (err) => {

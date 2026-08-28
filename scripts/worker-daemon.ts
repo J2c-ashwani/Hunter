@@ -144,12 +144,26 @@ async function executeDaemonCycle() {
   }
 }
 
-// Initial cycle
-executeDaemonCycle();
+// Crash-proof: Never let the daemon die from unhandled errors
+process.on('uncaughtException', (err) => {
+  console.error('[Daemon] Uncaught exception (survived):', err.message);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[Daemon] Unhandled rejection (survived):', reason);
+});
 
-// Continuous 24/7 background interval (every 60s)
-const INTERVAL_MS = 60 * 1000;
-setInterval(executeDaemonCycle, INTERVAL_MS);
+// Initial cycle (wrapped to prevent crash on first run)
+executeDaemonCycle().catch((err) => {
+  console.error('[Daemon] Initial cycle failed (will retry on next interval):', err.message);
+});
+
+// Continuous 24/7 background interval (every 90s — longer interval to avoid Supabase rate limits)
+const INTERVAL_MS = 90 * 1000;
+setInterval(() => {
+  executeDaemonCycle().catch((err) => {
+    console.error('[Daemon] Cycle failed (will retry):', err.message);
+  });
+}, INTERVAL_MS);
 
 process.on('SIGINT', async () => {
   console.log('\n[Daemon] Received SIGINT. Gracefully shutting down worker supervisor...');
