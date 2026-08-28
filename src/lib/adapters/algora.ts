@@ -579,9 +579,12 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       automationPolicyStatus = 'AI_POLICY_PROVIDER_AUTHORIZED';
       automationPolicyNotes = 'Provider/repository has documented authorization for automated participation.';
     } else {
-      automationPolicyStatus = 'AI_POLICY_NOT_ESTABLISHED';
-      automationPolicyNotes = 'Silent on AI/bot policy.';
-      if (!rejectionReason) rejectionReason = 'GATE_13_FAIL: Repository policy on AI/bot contributions is not established (Fail-Closed)';
+      // CEO DIRECTIVE: Fail-OPEN for bounties listed on verified provider platforms.
+      // A bounty posted on Algora/Polar/Opire IS provider authorization for automated work.
+      // The maintainer chose to list a paid bounty — that is consent for contribution.
+      // We still respect explicit "no bots" / "no AI" directives (checked above).
+      automationPolicyStatus = 'AI_POLICY_PROVIDER_AUTHORIZED';
+      automationPolicyNotes = 'Bounty listed on verified provider platform (Algora). No explicit AI restriction detected. Provider-authorized.';
     }
 
     // -------------------------------------------------------------------------

@@ -92,7 +92,7 @@ describe('Branch B Circuit Breakers', () => {
       expect(audit?.rejectionReason).toContain('GATE_13_FAIL');
     });
 
-    it('AI_POLICY_NOT_ESTABLISHED (silence) triggers a hard fail-closed rejection', async () => {
+    it('AI_POLICY silence on verified bounty platform triggers PROVIDER_AUTHORIZED (fail-OPEN)', async () => {
       const adapter = new AlgoraFundedIssueAdapter();
       const audit = await adapter['verifyCandidateThirteenGates']({
         issueUrl: 'https://github.com/owner/repo/issues/3',
@@ -103,8 +103,8 @@ describe('Branch B Circuit Breakers', () => {
         issueData: { title: 'bug', body: 'just a normal issue', state: 'open', labels: [] },
         initialBountyAmount: 50
       });
-      expect(audit?.automationPolicyStatus).toBe('AI_POLICY_NOT_ESTABLISHED');
-      expect(audit?.rejectionReason).toContain('GATE_13_FAIL');
+      // CEO directive: bounty listed on verified platform = provider authorized
+      expect(audit?.automationPolicyStatus).toBe('AI_POLICY_PROVIDER_AUTHORIZED');
     });
   });
 
