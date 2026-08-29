@@ -16,7 +16,7 @@ import { VerificationEngine } from '../engine/verification';
 import { EligibilityEngine } from '../engine/eligibility';
 import { ScoringEngine } from '../engine/scoring';
 import { PurposeCodeEngine } from '../engine/purpose-code';
-import { OwnerProfile, Opportunity, PriorityTier, UrgencyLevel, PayoutMethodType } from '@/types';
+import { OwnerProfile, Opportunity, PriorityTier, UrgencyLevel, PayoutMethodType, FundingClass } from '@/types';
 import { randomUUID } from 'crypto';
 
 export class DiscoveryWorker {
