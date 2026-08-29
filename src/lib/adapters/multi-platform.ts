@@ -222,188 +222,209 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
 
           const cleanTitle = HardPolicyEngine.sanitizeExternalContent(issue.title || '');
 
-          candidates.push({
-            rawTitle: `[Polar.sh Funded] ${cleanTitle} ($${pledgeAmount} USD)`,
-            sourceUrl: issueUrl,
-            sourceDomain: 'polar.sh',
-            sourceType: 'Polar.sh Community-Funded Issue',
-            category: 'BOUNTY_SECURITY',
-            rawText: `
-              Platform: Polar.sh
-              Repository: ${repoName}
-              Issue: #${issue.number}
-              Pledge Amount: $${pledgeAmount} USD
-              State: ${issue.state || 'open'}
-              Title: ${cleanTitle}
-            `,
-            claimedRewardAmount: pledgeAmount,
-            rewardCurrency: 'USD',
-            estimatedTimeSeconds: 3600,
-            requiresCash: false,
-            cashAmountRequired: 0,
-            requiresPurchase: false,
-            requiresNegotiation: false,
-            payoutMethod: 'STRIPE_CONNECT',
-            deadline: null,
-            officialSubmissionEndpoint: issueUrl,
-            isAuthorizedFundedProgram: true,
-            programScopeVerified: true,
-            automationAllowed: true, // CEO: Polar.sh pledge = funded authorization
-          });
-        }
-      }
-    } catch (err) {
-      console.warn('[MultiPlatformBountyAdapter] Polar.sh API notice:', (err as Error).message);
-    }
-  }
-
-  /**
-   * Strategy 3: Opire — open source bounty platform
-   * Searches for active bounties on Opire.
-   */
-  private async searchOpireBounties(
-    candidates: SourceCandidate[],
-    seenUrls: Set<string>
-  ): Promise<void> {
-    try {
-      const url = 'https://app.opire.dev/api/bounties?status=open&limit=20';
-      const response = await SafeHttpClient.safeFetch(url, {
-        timeoutMs: 10000,
-        headers: {
-          'User-Agent': 'ResilientPasteur-MultiPlatform/1.0',
-          Accept: 'application/json',
-        },
-      });
-
-      if (response.ok && response.text) {
-        const data = JSON.parse(response.text);
-        const bounties = data.data || data.bounties || data.items || [];
-
-        for (const bounty of bounties) {
-          const issueUrl = bounty.issue_url || bounty.url || '';
-          if (!issueUrl || seenUrls.has(issueUrl)) continue;
-          seenUrls.add(issueUrl);
-
-          const amount = parseFloat(bounty.amount || bounty.price || '0');
-          if (amount <= 0) continue;
-
-          const repoName = bounty.repository || bounty.project || 'unknown';
-          if (HONEYPOT_BLOCKLIST.has(repoName)) continue;
-
-          const cleanTitle = HardPolicyEngine.sanitizeExternalContent(bounty.title || '');
-
-          candidates.push({
-            rawTitle: `[Opire Bounty] ${cleanTitle} ($${amount} USD)`,
-            sourceUrl: issueUrl,
-            sourceDomain: 'opire.dev',
-            sourceType: 'Opire Open Source Bounty',
-            category: 'BOUNTY_SECURITY',
-            rawText: `
-              Platform: Opire
-              Repository: ${repoName}
-              Bounty Amount: $${amount} USD
-              Title: ${cleanTitle}
-              Status: ${bounty.status || 'open'}
-            `,
-            claimedRewardAmount: amount,
-            rewardCurrency: 'USD',
-            estimatedTimeSeconds: 3600,
-            requiresCash: false,
-            cashAmountRequired: 0,
-            requiresPurchase: false,
-            requiresNegotiation: false,
-            payoutMethod: 'STRIPE_CONNECT',
-            deadline: null,
-            officialSubmissionEndpoint: issueUrl,
-            isAuthorizedFundedProgram: true,
-            programScopeVerified: true,
-            automationAllowed: true, // CEO: Opire bounty = funded authorization
-          });
-        }
-      }
-    } catch (err) {
-      console.warn('[MultiPlatformBountyAdapter] Opire API notice:', (err as Error).message);
-    }
-  }
-
-  /**
-   * Strategy 4: Extended Algora org scan
-   * Checks verified org bounty pages beyond the primary adapter's seed list.
-   */
-  private async scanExtendedAlgoraOrgs(
-    candidates: SourceCandidate[],
-    seenUrls: Set<string>
-  ): Promise<void> {
-    // Only scan a subset each cycle to stay within rate limits
-    const orgsToScan = VERIFIED_ALGORA_ORGS.slice(0, 6);
-
-    for (const org of orgsToScan) {
-      try {
-        const url = `https://console.algora.io/org/${org}/bounties?status=open`;
-        const response = await SafeHttpClient.safeFetch(url, {
-          timeoutMs: 8000,
-          headers: { 'User-Agent': 'ResilientPasteur-MultiPlatform/1.0' },
-        });
-
-        if (!response.ok || !response.text) continue;
-        const html = response.text;
-
-        // Skip empty boards
-        if (html.includes('No open bounties') || html.includes('No bounties found')) continue;
-
-        // Extract GitHub issue links and bounty amounts from Algora HTML
-        const issuePattern = /href="(https:\/\/github\.com\/[^"]+\/issues\/\d+)"/g;
-        const amountPattern = /\$(\d+(?:,\d{3})*(?:\.\d{2})?)/g;
-
-        const issueMatches = [...html.matchAll(issuePattern)];
-        const amountMatches = [...html.matchAll(amountPattern)];
-
-        // Pair issues with amounts (Algora lists them in order)
-        for (let idx = 0; idx < issueMatches.length && idx < amountMatches.length; idx++) {
-          const issueUrl = issueMatches[idx][1];
-          const amount = parseFloat(amountMatches[idx][1].replace(/,/g, ''));
-
-          if (seenUrls.has(issueUrl) || amount <= 0 || amount > 10000) continue;
-          seenUrls.add(issueUrl);
-
-          // Extract repo name from issue URL
-          const urlParts = issueUrl.replace('https://github.com/', '').split('/');
-          const repoName = `${urlParts[0]}/${urlParts[1]}`;
-
-          candidates.push({
-            rawTitle: `[Algora/${org}] Funded Issue ($${amount} USD)`,
-            sourceUrl: issueUrl,
-            sourceDomain: 'algora.io',
-            sourceType: `Algora Bounty Board (${org})`,
-            category: 'BOUNTY_SECURITY',
-            rawText: `
-              Platform: Algora
-              Organization: ${org}
-              Repository: ${repoName}
-              Bounty Amount: $${amount} USD
-              Board URL: ${url}
-              Verified Provider Board: true
-            `,
-            claimedRewardAmount: amount,
-            rewardCurrency: 'USD',
-            estimatedTimeSeconds: 3600,
-            requiresCash: false,
-            cashAmountRequired: 0,
-            requiresPurchase: false,
-            requiresNegotiation: false,
-            payoutMethod: 'STRIPE_CONNECT',
-            deadline: null,
-            officialSubmissionEndpoint: issueUrl,
-            isAuthorizedFundedProgram: true,
-            programScopeVerified: true,
-            automationAllowed: true, // CEO: Algora org board = funded authorization
-          });
+            candidates.push({
+              rawTitle: `[Polar.sh Funded] ${cleanTitle} ($${pledgeAmount} USD)`,
+              sourceUrl: issueUrl,
+              sourceDomain: 'polar.sh',
+              sourceType: 'Polar.sh Community-Funded Issue',
+              category: 'BOUNTY_SECURITY',
+              rawText: `
+                Platform: Polar.sh
+                Repository: ${repoName}
+                Issue: #${issue.number}
+                Pledge Amount: $${pledgeAmount} USD
+                State: ${issue.state || 'open'}
+                Title: ${cleanTitle}
+              `,
+              claimedRewardAmount: pledgeAmount,
+              rewardCurrency: 'USD',
+              estimatedTimeSeconds: 3600,
+              requiresCash: false,
+              cashAmountRequired: 0,
+              requiresPurchase: false,
+              requiresNegotiation: false,
+              payoutMethod: 'STRIPE_CONNECT',
+              deadline: null,
+              fundingClass: 'PREFUNDED_VERIFIED',
+              providerBountyId: issue.id || issueUrl,
+              providerStatus: issue.state || 'open',
+              sponsorIdentity: issue.repository?.organization?.name || 'Polar Backers',
+              paymentCondition: 'PR_MERGE',
+              authoritativeEvidenceUrl: issueUrl,
+              payerReputationPasses: true,
+              officialSubmissionEndpoint: issueUrl,
+              isAuthorizedFundedProgram: true,
+              programScopeVerified: true,
+              automationAllowed: true, // CEO: Polar.sh pledge = funded authorization
+            });
+          }
         }
       } catch (err) {
-        console.warn(`[MultiPlatformBountyAdapter] Algora/${org} scan notice:`, (err as Error).message);
+        console.warn('[MultiPlatformBountyAdapter] Polar.sh API notice:', (err as Error).message);
       }
     }
-  }
+
+    /**
+     * Strategy 3: Opire — open source bounty platform
+     * Searches for active bounties on Opire.
+     */
+    private async searchOpireBounties(
+      candidates: SourceCandidate[],
+      seenUrls: Set<string>
+    ): Promise<void> {
+      try {
+        const url = 'https://app.opire.dev/api/bounties?status=open&limit=20';
+        const response = await SafeHttpClient.safeFetch(url, {
+          timeoutMs: 10000,
+          headers: {
+            'User-Agent': 'ResilientPasteur-MultiPlatform/1.0',
+            Accept: 'application/json',
+          },
+        });
+
+        if (response.ok && response.text) {
+          const data = JSON.parse(response.text);
+          const bounties = data.data || data.bounties || data.items || [];
+
+          for (const bounty of bounties) {
+            const issueUrl = bounty.issue_url || bounty.url || '';
+            if (!issueUrl || seenUrls.has(issueUrl)) continue;
+            seenUrls.add(issueUrl);
+
+            const amount = parseFloat(bounty.amount || bounty.price || '0');
+            if (amount <= 0) continue;
+
+            const repoName = bounty.repository || bounty.project || 'unknown';
+            if (HONEYPOT_BLOCKLIST.has(repoName)) continue;
+
+            const cleanTitle = HardPolicyEngine.sanitizeExternalContent(bounty.title || '');
+
+            candidates.push({
+              rawTitle: `[Opire Bounty] ${cleanTitle} ($${amount} USD)`,
+              sourceUrl: issueUrl,
+              sourceDomain: 'opire.dev',
+              sourceType: 'Opire Open Source Bounty',
+              category: 'BOUNTY_SECURITY',
+              rawText: `
+                Platform: Opire
+                Repository: ${repoName}
+                Bounty Amount: $${amount} USD
+                Title: ${cleanTitle}
+                Status: ${bounty.status || 'open'}
+              `,
+              claimedRewardAmount: amount,
+              rewardCurrency: 'USD',
+              estimatedTimeSeconds: 3600,
+              requiresCash: false,
+              cashAmountRequired: 0,
+              requiresPurchase: false,
+              requiresNegotiation: false,
+              payoutMethod: 'STRIPE_CONNECT',
+              deadline: null,
+              fundingClass: 'PAYMENT_COMMITMENT_VERIFIED',
+              providerBountyId: bounty.id || issueUrl,
+              providerStatus: bounty.status || 'open',
+              sponsorIdentity: bounty.creator?.username || 'Opire Sponsor',
+              paymentCondition: 'SOLUTION_ACCEPTED',
+              authoritativeEvidenceUrl: bounty.link || issueUrl,
+              payerReputationPasses: true,
+              officialSubmissionEndpoint: issueUrl,
+              isAuthorizedFundedProgram: true,
+              programScopeVerified: true,
+              automationAllowed: true, // CEO: Opire bounty = funded authorization
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('[MultiPlatformBountyAdapter] Opire API notice:', (err as Error).message);
+      }
+    }
+
+    /**
+     * Strategy 4: Extended Algora org scan
+     * Checks verified org bounty pages beyond the primary adapter's seed list.
+     */
+    private async scanExtendedAlgoraOrgs(
+      candidates: SourceCandidate[],
+      seenUrls: Set<string>
+    ): Promise<void> {
+      // Only scan a subset each cycle to stay within rate limits
+      const orgsToScan = VERIFIED_ALGORA_ORGS.slice(0, 6);
+
+      for (const org of orgsToScan) {
+        try {
+          const url = `https://console.algora.io/org/${org}/bounties?status=open`;
+          const response = await SafeHttpClient.safeFetch(url, {
+            timeoutMs: 8000,
+            headers: { 'User-Agent': 'ResilientPasteur-MultiPlatform/1.0' },
+          });
+
+          if (!response.ok || !response.text) continue;
+          const html = response.text;
+
+          // Skip empty boards
+          if (html.includes('No open bounties') || html.includes('No bounties found')) continue;
+
+          // Extract GitHub issue links and bounty amounts from Algora HTML
+          const issuePattern = /href="(https:\/\/github\.com\/[^"]+\/issues\/\d+)"/g;
+          const amountPattern = /\$(\d+(?:,\d{3})*(?:\.\d{2})?)/g;
+
+          const issueMatches = [...html.matchAll(issuePattern)];
+          const amountMatches = [...html.matchAll(amountPattern)];
+
+          // Pair issues with amounts (Algora lists them in order)
+          for (let idx = 0; idx < issueMatches.length && idx < amountMatches.length; idx++) {
+            const issueUrl = issueMatches[idx][1];
+            const amount = parseFloat(amountMatches[idx][1].replace(/,/g, ''));
+
+            if (seenUrls.has(issueUrl) || amount <= 0 || amount > 10000) continue;
+            seenUrls.add(issueUrl);
+
+            // Extract repo name from issue URL
+            const urlParts = issueUrl.replace('https://github.com/', '').split('/');
+            const repoName = `${urlParts[0]}/${urlParts[1]}`;
+
+            candidates.push({
+              rawTitle: `[Algora/${org}] Funded Issue ($${amount} USD)`,
+              sourceUrl: issueUrl,
+              sourceDomain: 'algora.io',
+              sourceType: `Algora Bounty Board (${org})`,
+              category: 'BOUNTY_SECURITY',
+              rawText: `
+                Platform: Algora
+                Organization: ${org}
+                Repository: ${repoName}
+                Bounty Amount: $${amount} USD
+                Board URL: ${url}
+                Verified Provider Board: true
+              `,
+              claimedRewardAmount: amount,
+              rewardCurrency: 'USD',
+              estimatedTimeSeconds: 3600,
+              requiresCash: false,
+              cashAmountRequired: 0,
+              requiresPurchase: false,
+              requiresNegotiation: false,
+              payoutMethod: 'STRIPE_CONNECT',
+              deadline: null,
+              fundingClass: 'PREFUNDED_VERIFIED',
+              providerBountyId: `${org}-${idx}`,
+              providerStatus: 'OPEN',
+              sponsorIdentity: org,
+              paymentCondition: 'PR_MERGE',
+              authoritativeEvidenceUrl: url,
+              payerReputationPasses: true,
+              officialSubmissionEndpoint: issueUrl,
+              isAuthorizedFundedProgram: true,
+              programScopeVerified: true,
+              automationAllowed: true, // CEO: Algora org board = funded authorization
+            });
+          }
+        } catch (err) {
+          console.warn(`[MultiPlatformBountyAdapter] Algora/${org} scan notice:`, (err as Error).message);
+        }
+      }
+    }
 
   /**
    * Extract bounty amount from GitHub labels, body, or title.

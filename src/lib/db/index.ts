@@ -139,9 +139,15 @@ function createSqliteTestClient(): DbClient {
     "ALTER TABLE source_adapters ADD COLUMN last_scan_error TEXT",
     "ALTER TABLE opportunity_claims ADD COLUMN github_pr_url TEXT",
     "ALTER TABLE opportunity_claims ADD COLUMN github_pr_id INTEGER",
-    "ALTER TABLE opportunity_claims ADD COLUMN github_pr_number INTEGER",
     "ALTER TABLE opportunity_claims ADD COLUMN commit_sha TEXT",
     "ALTER TABLE opportunity_claims ADD COLUMN maintainer_feedback TEXT",
+    "ALTER TABLE opportunities ADD COLUMN funding_class TEXT NOT NULL DEFAULT 'UNVERIFIED_BOUNTY'",
+    "ALTER TABLE opportunities ADD COLUMN provider_bounty_id TEXT",
+    "ALTER TABLE opportunities ADD COLUMN provider_status TEXT",
+    "ALTER TABLE opportunities ADD COLUMN sponsor_identity TEXT",
+    "ALTER TABLE opportunities ADD COLUMN payment_condition TEXT",
+    "ALTER TABLE opportunities ADD COLUMN authoritative_evidence_url TEXT",
+    "ALTER TABLE opportunities ADD COLUMN payer_reputation_passes INTEGER DEFAULT 0",
   ];
   for (const m of migrations) {
     try { sqlite.exec(m); } catch { /* duplicate column */ }

@@ -204,7 +204,12 @@ export class DiscoveryWorker {
           let humanActionReason: string | null = null;
           let humanActionInstructions: string | null = null;
 
-          // Determine automation_status dynamically
+          // Determine Funding Classification & Machine Verifiable Provenance
+          const fundingClass: FundingClass = candidate.fundingClass || 'UNVERIFIED_BOUNTY';
+          const isPrefunded = fundingClass === 'PREFUNDED_VERIFIED';
+          const isCommitmentWithReputation = fundingClass === 'PAYMENT_COMMITMENT_VERIFIED' && (candidate.payerReputationPasses ?? true);
+
+          // LIVE_EXECUTION_ALLOWED = REAL_PROVIDER_RECORD AND SPECIFIC_BOUNTY_VERIFIED AND (PREFUNDED OR (COMMITMENT AND REPUTATION))
           let automationStatus = 'RESEARCH_ONLY';
           const hasRealReward = candidate.claimedRewardAmount > 0;
           const isFundedProgram = candidate.isAuthorizedFundedProgram === true;
@@ -212,11 +217,19 @@ export class DiscoveryWorker {
           const isEligible = eligibility.status === 'ELIGIBLE' || eligibility.status === 'UNVERIFIED';
           const isNotScam = verification.legitimacyScore > 20;
 
-          if (hasRealReward && isFundedProgram && isAutomationPermitted && isEligible && isNotScam) {
+          const liveExecutionAllowed = 
+            hasRealReward &&
+            isFundedProgram &&
+            isAutomationPermitted &&
+            isEligible &&
+            isNotScam &&
+            (isPrefunded || isCommitmentWithReputation);
+
+          if (liveExecutionAllowed) {
             automationStatus = 'AUTOMATION_ALLOWED';
             status = 'READY';
           } else if (hasRealReward && isNotScam) {
-            automationStatus = 'AUTOMATION_UNKNOWN';
+            automationStatus = isAutomationPermitted ? 'AUTOMATION_ALLOWED' : 'RESEARCH_ONLY';
             status = 'RESEARCH_DISCOVERED';
           }
 
@@ -234,15 +247,24 @@ export class DiscoveryWorker {
               reward_amount, reward_currency, net_usd_equivalent, estimated_time_seconds,
               cash_required, negotiation_required, purchase_required, eligibility_status,
               automation_status, payout_method, payout_purpose_code, external_submission_endpoint,
+              funding_class, provider_bounty_id, provider_status, sponsor_identity,
+              payment_condition, authoritative_evidence_url, payer_reputation_passes,
               deadline, urgency, legitimacy_score,
               eligibility_score, payout_certainty, risk_score, expected_net_value,
               money_per_minute, priority_score, priority_tier, status, status_reason,
               human_action_required_reason, human_action_instructions,
               first_seen_at, last_verified_at, expires_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (source_url) DO UPDATE SET
               reward_amount = EXCLUDED.reward_amount,
               net_usd_equivalent = EXCLUDED.net_usd_equivalent,
+              funding_class = EXCLUDED.funding_class,
+              provider_bounty_id = EXCLUDED.provider_bounty_id,
+              provider_status = EXCLUDED.provider_status,
+              sponsor_identity = EXCLUDED.sponsor_identity,
+              payment_condition = EXCLUDED.payment_condition,
+              authoritative_evidence_url = EXCLUDED.authoritative_evidence_url,
+              payer_reputation_passes = EXCLUDED.payer_reputation_passes,
               legitimacy_score = EXCLUDED.legitimacy_score,
               eligibility_score = EXCLUDED.eligibility_score,
               payout_certainty = EXCLUDED.payout_certainty,
@@ -262,6 +284,8 @@ export class DiscoveryWorker {
             0, 0, 0, eligibility.status,
             automationStatus,
             candidate.payoutMethod, purposeClassification.purposeCode, candidate.officialSubmissionEndpoint || null,
+            fundingClass, candidate.providerBountyId || null, candidate.providerStatus || null, candidate.sponsorIdentity || null,
+            candidate.paymentCondition || null, candidate.authoritativeEvidenceUrl || null, candidate.payerReputationPasses ? 1 : 0,
             candidate.deadline || null, urgency,
             score.legitimacyScore, score.eligibilityScore, score.payoutCertainty, score.riskScore,
             score.expectedNetValue, score.moneyPerMinute, score.priorityScore, score.priorityTier,

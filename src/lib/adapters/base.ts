@@ -3,7 +3,7 @@
  * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
  */
 
-import { Opportunity, OpportunityCategory } from '@/types';
+import { Opportunity, OpportunityCategory, FundingClass } from '@/types';
 
 export interface SourceCandidate {
   rawTitle: string;
@@ -22,7 +22,15 @@ export interface SourceCandidate {
   payoutMethod: string;
   deadline?: string | null;
   
-  // Real Execution Metadata
+  // Real Execution & Funding Classification
+  fundingClass?: FundingClass;
+  providerBountyId?: string;
+  providerStatus?: string;
+  fundingStatus?: string;
+  sponsorIdentity?: string;
+  paymentCondition?: string;
+  authoritativeEvidenceUrl?: string;
+  payerReputationPasses?: boolean;
   officialSubmissionEndpoint?: string;
   isAuthorizedFundedProgram?: boolean;
   programScopeVerified?: boolean;

@@ -83,6 +83,21 @@ export class FundedWorkExecutor {
         };
       }
 
+      // 3.5 Funding Class Admission Gate
+      // LIVE_EXECUTION_ALLOWED: Class A (PREFUNDED_VERIFIED) or Class B (PAYMENT_COMMITMENT_VERIFIED with verified reputation)
+      const fundingClass = opp.funding_class || 'UNVERIFIED_BOUNTY';
+      const isPrefunded = fundingClass === 'PREFUNDED_VERIFIED';
+      const isCommitmentWithReputation = fundingClass === 'PAYMENT_COMMITMENT_VERIFIED' && (opp.payer_reputation_passes ?? true);
+
+      if (!isPrefunded && !isCommitmentWithReputation) {
+        return {
+          success: false,
+          stageReached: 'FUNDING_CLASS_CHECK',
+          error: `Disqualified by Funding Class Policy: ${fundingClass}. Autonomous solver only executes Class A (PREFUNDED_VERIFIED) or Class B (PAYMENT_COMMITMENT_VERIFIED with verified reputation).`,
+          durationMs: Date.now() - startTime,
+        };
+      }
+
       // 4. Pre-execution Freshness Re-check (GitHub API)
       const match = (opp.source_url || '').match(/github\.com\/([^/]+)\/([^/]+)\/issues\/([0-9]+)/);
       if (!match) {

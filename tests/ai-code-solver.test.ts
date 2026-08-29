@@ -315,8 +315,9 @@ describe('AI Code Solver (The Brain)', () => {
           id, title, description, category, reward_amount, reward_currency,
           net_usd_equivalent, estimated_time_seconds, eligibility_status,
           status, automation_status, source_url, source_domain, source_type, payout_method,
+          funding_class, payer_reputation_passes,
           first_seen_at, last_verified_at, created_at, updated_at
-        ) VALUES (?, ?, ?, 'BOUNTY_SECURITY', 50, 'USD', 50.0, 1800, 'ELIGIBLE', 'READY', 'AUTOMATION_ALLOWED', 'https://github.com/tscircuit/pcb-viewer/issues/163', 'algora.io', 'Algora Bounty', 'PAYPAL', ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, 'BOUNTY_SECURITY', 50, 'USD', 50.0, 1800, 'ELIGIBLE', 'READY', 'AUTOMATION_ALLOWED', 'https://github.com/tscircuit/pcb-viewer/issues/163', 'algora.io', 'Algora Bounty', 'PAYPAL', 'PREFUNDED_VERIFIED', 1, ?, ?, ?, ?)
       `, [testOppId, 'Remove disableAutoFocus in favor of focusOnHover', 'Deprecate disableAutoFocus', new Date().toISOString(), new Date().toISOString(), new Date().toISOString(), new Date().toISOString()]);
 
       // Mock SafeHttpClient for freshness check

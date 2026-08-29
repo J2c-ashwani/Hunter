@@ -296,9 +296,17 @@ export async function initPgSchema(): Promise<void> {
     await client.query(`ALTER TABLE financial_ledger ADD COLUMN IF NOT EXISTS payout_transaction_id VARCHAR(255)`);
     await client.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS autonomous_completed_count INTEGER NOT NULL DEFAULT 0`);
     await client.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS autonomous_completion_rate NUMERIC(5, 2) NOT NULL DEFAULT 0.0`);
-    await client.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS paypal_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
     await client.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS bank_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
     await client.query(`ALTER TABLE daily_metrics ADD COLUMN IF NOT EXISTS platform_cleared_usd NUMERIC(10, 2) NOT NULL DEFAULT 0.0`);
+
+    // Funding Classification & Provider Machine Verification Migrations
+    await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS funding_class VARCHAR(32) NOT NULL DEFAULT 'UNVERIFIED_BOUNTY'`);
+    await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS provider_bounty_id VARCHAR(255)`);
+    await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS provider_status VARCHAR(64)`);
+    await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS sponsor_identity VARCHAR(255)`);
+    await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS payment_condition TEXT`);
+    await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS authoritative_evidence_url TEXT`);
+    await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS payer_reputation_passes BOOLEAN DEFAULT FALSE`);
 
     // ══════════════════════════════════════════════════════════════════
     // SALES ENGINE SCHEMA (Isolated from Hunter — separate tables)

@@ -110,6 +110,11 @@ export interface OpportunityEvidence {
   capturedAt: string;
 }
 
+export type FundingClass =
+  | 'PREFUNDED_VERIFIED'          // Class A: Authoritative provider evidence proves money is already funded/reserved/charged
+  | 'PAYMENT_COMMITMENT_VERIFIED' // Class B: Real provider bounty + identifiable sponsor + valid payment mechanism + payout terms, but funds not proven prefunded
+  | 'UNVERIFIED_BOUNTY';         // Class C: GitHub label/comment/text only. No authoritative provider-side financial evidence
+
 export interface Opportunity {
   id: string;
   title: string;
@@ -132,7 +137,15 @@ export interface Opportunity {
   deadline: string | null;
   urgency: UrgencyLevel;
   
-  // Real Execution Provenance
+  // Real Execution & Funding Classification
+  fundingClass?: FundingClass;
+  providerBountyId?: string;
+  providerStatus?: string;
+  fundingStatus?: string;
+  sponsorIdentity?: string;
+  paymentCondition?: string;
+  authoritativeEvidenceUrl?: string;
+  payerReputationPasses?: boolean;
   externalSubmissionEndpoint?: string;
   externalReference?: string;        // Returned by the official external platform
   payoutTransactionId?: string;      // Verified on the payout rail
