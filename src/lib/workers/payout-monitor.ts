@@ -14,6 +14,8 @@ import { EmergencyStopManager } from '../engine/emergency';
 import { PayoutMethodType } from '@/types';
 import { randomUUID } from 'crypto';
 
+import { GitHubContributionClient } from '../executor/github-contribution-client';
+
 export class PayoutMonitorWorker {
   private paypal = new PayPalPayoutRail();
   private bank = new BankTransferPayoutRail();
@@ -30,12 +32,86 @@ export class PayoutMonitorWorker {
     const now = new Date().toISOString();
     const todayStr = now.slice(0, 10);
 
-    // Find pending submitted claims awaiting payout rail settlement
+    // =========================================================================
+    // Stage 1: GitHub Pull Request Status & Maintainer Response Verification
+    // Transitions: PR_CREATED -> CLAIM_ACKNOWLEDGED -> MERGED -> PAYOUT_PENDING
+    // =========================================================================
+    try {
+      const activePrOpps = await db.query(`
+        SELECT o.*, c.id as claim_id, c.github_pr_url, c.github_pr_number
+        FROM opportunities o
+        JOIN opportunity_claims c ON o.id = c.opportunity_id
+        WHERE o.status IN ('PR_CREATED', 'CLAIM_ACKNOWLEDGED', 'MERGED')
+          AND c.github_pr_number IS NOT NULL
+      `) as any[];
+
+      for (const opp of activePrOpps) {
+        const prUrl = opp.github_pr_url || opp.external_submission_endpoint;
+        if (!prUrl || !opp.github_pr_number) continue;
+
+        // Parse owner/repo from URL
+        const match = prUrl.match(/github\.com\/([^\/]+)\/([^\/]+)/);
+        if (!match) continue;
+
+        const [, owner, repo] = match;
+        const prStatus = await GitHubContributionClient.verifyPullRequestStatus(owner, repo, opp.github_pr_number);
+
+        if (prStatus.merged) {
+          // PR is merged upstream!
+          await db.execute(`
+            UPDATE opportunities
+            SET status = 'MERGED',
+                status_reason = 'Upstream Pull Request merged by maintainer. Awaiting external bounty provider payout confirmation.',
+                updated_at = ?
+            WHERE id = ?
+          `, [now, opp.id]);
+
+          await db.execute(`
+            UPDATE opportunity_claims
+            SET reconciliation_status = 'MERGED_PENDING_PAYOUT',
+                response_evidence = ?,
+                maintainer_feedback = COALESCE(?, maintainer_feedback)
+            WHERE id = ?
+          `, [
+            JSON.stringify({ merged: true, mergedAt: prStatus.mergedAt, commentsCount: prStatus.commentsCount }),
+            prStatus.maintainerFeedback || 'PR Merged Upstream',
+            opp.claim_id
+          ]);
+        } else if (prStatus.hasBotClaimAck || (prStatus.commentsCount > 0 && opp.status === 'PR_CREATED')) {
+          // Maintainer or Bot acknowledged the claim
+          await db.execute(`
+            UPDATE opportunities
+            SET status = 'CLAIM_ACKNOWLEDGED',
+                status_reason = 'Claim acknowledged by maintainer / bounty bot.',
+                updated_at = ?
+            WHERE id = ?
+          `, [now, opp.id]);
+
+          await db.execute(`
+            UPDATE opportunity_claims
+            SET response_evidence = ?,
+                maintainer_feedback = ?
+            WHERE id = ?
+          `, [
+            JSON.stringify({ hasBotClaimAck: prStatus.hasBotClaimAck, commentsCount: prStatus.commentsCount }),
+            prStatus.maintainerFeedback || 'Claim Acknowledged',
+            opp.claim_id
+          ]);
+        }
+      }
+    } catch (err: any) {
+      console.warn('[PayoutMonitorWorker] PR status check warning:', err.message);
+    }
+
+    // =========================================================================
+    // Stage 2: Payment Rail Settlement & Cash Realization
+    // Transitions: PAYOUT_CONFIRMED -> BANK_RECEIVED (and writes to financial_ledger)
+    // =========================================================================
     const pendingOpps = await db.query(`
       SELECT o.*, c.id as claim_id, c.external_reference, c.reconciliation_status
       FROM opportunities o
       JOIN opportunity_claims c ON o.id = c.opportunity_id
-      WHERE (o.status = 'PAYOUT_PENDING' OR o.status = 'SUBMITTED') 
+      WHERE (o.status = 'PAYOUT_PENDING' OR o.status = 'PAYOUT_CONFIRMED' OR o.status = 'SUBMITTED') 
         AND c.execution_status IN ('SUCCESS', 'SUBMITTED')
         AND c.reconciliation_status != 'MATCHED_CONFIRMED'
     `) as any[];

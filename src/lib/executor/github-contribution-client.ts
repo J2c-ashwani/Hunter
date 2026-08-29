@@ -259,4 +259,75 @@ export class GitHubContributionClient {
       return { isOpen: false, isAwarded: false, reason: err.message };
     }
   }
+
+  /**
+   * Authoritative check on an external Pull Request.
+   * Returns merged status, review state, comments count, and maintainer feedback.
+   */
+  public static async verifyPullRequestStatus(
+    upstreamOwner: string,
+    upstreamRepo: string,
+    prNumber: number,
+    githubToken?: string
+  ): Promise<{
+    state: 'open' | 'closed';
+    merged: boolean;
+    mergedAt: string | null;
+    commentsCount: number;
+    maintainerFeedback?: string;
+    hasBotClaimAck: boolean;
+  }> {
+    const token = githubToken || process.env.GITHUB_TOKEN;
+    const headers: Record<string, string> = {
+      'User-Agent': 'ResilientPasteur-PRVerifier/1.0',
+      Accept: 'application/vnd.github+json',
+    };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    try {
+      const url = `https://api.github.com/repos/${upstreamOwner}/${upstreamRepo}/pulls/${prNumber}`;
+      const res = await SafeHttpClient.safeFetch(url, { headers, timeoutMs: 8000 });
+      if (!res.ok || !res.text) {
+        return { state: 'open', merged: false, mergedAt: null, commentsCount: 0, hasBotClaimAck: false };
+      }
+      const prData = JSON.parse(res.text);
+      const state = prData.state === 'closed' ? 'closed' : 'open';
+      const merged = Boolean(prData.merged || prData.merged_at);
+      const mergedAt = prData.merged_at || null;
+      const commentsCount = (prData.comments || 0) + (prData.review_comments || 0);
+
+      // Check comments for maintainer feedback or Algora/Opire claim bot acknowledgement
+      let hasBotClaimAck = false;
+      let maintainerFeedback: string | undefined;
+
+      if (commentsCount > 0) {
+        const commentsUrl = `https://api.github.com/repos/${upstreamOwner}/${upstreamRepo}/issues/${prNumber}/comments`;
+        const commentsRes = await SafeHttpClient.safeFetch(commentsUrl, { headers, timeoutMs: 8000 });
+        if (commentsRes.ok && commentsRes.text) {
+          const comments = JSON.parse(commentsRes.text);
+          if (Array.isArray(comments) && comments.length > 0) {
+            const lastComment = comments[comments.length - 1];
+            maintainerFeedback = `[${lastComment.user?.login || 'Maintainer'}]: ${lastComment.body?.slice(0, 300)}`;
+            hasBotClaimAck = comments.some((c: any) => 
+              (c.user?.login || '').toLowerCase().includes('bot') || 
+              (c.user?.login || '').toLowerCase().includes('algora') ||
+              (c.body || '').toLowerCase().includes('bounty') ||
+              (c.body || '').toLowerCase().includes('claim')
+            );
+          }
+        }
+      }
+
+      return {
+        state,
+        merged,
+        mergedAt,
+        commentsCount,
+        maintainerFeedback,
+        hasBotClaimAck,
+      };
+    } catch (err: any) {
+      return { state: 'open', merged: false, mergedAt: null, commentsCount: 0, hasBotClaimAck: false };
+    }
+  }
 }
