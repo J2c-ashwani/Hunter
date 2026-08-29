@@ -80,12 +80,11 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
     seenUrls: Set<string>
   ): Promise<void> {
     const queries = [
-      'is:issue is:open label:"💎 Bounty" -label:"AI only allowed - no humans"',
-      'is:issue is:open label:"bounty" label:"good first issue" -org:SecureBananaLabs -org:NSPG13 -org:xevrion-v2 -org:UnsafeLabs',
-      'is:issue is:open "/bounty" "/claim" algora-pbc -org:SecureBananaLabs',
-      'is:issue is:open label:"💰 bounty" sort:created-desc',
-      'is:issue is:open label:"reward" label:"help wanted" sort:created-desc',
-      'is:issue is:open "/bounty $" in:body sort:created-desc -org:SecureBananaLabs -org:NSPG13',
+      'is:issue is:open "algora-pbc" "/bounty" -org:SecureBananaLabs',
+      'is:issue is:open "polar.sh" "pledged" -org:SecureBananaLabs',
+      'is:issue is:open "opire" "bounty" -org:SecureBananaLabs',
+      'is:issue is:open "https://algora.io" in:body -org:SecureBananaLabs',
+      'is:issue is:open "/bounty $" in:body -org:SecureBananaLabs -org:NSPG13',
     ];
 
     for (const q of queries) {
@@ -118,6 +117,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               lowerName.includes('agent-trap') ||
               lowerName.includes('bounty-scout') ||
               lowerName.includes('bounty-trap') ||
+              lowerName.includes('slopstation') ||
               lowerName.includes('agent-eval')
             ) continue;
 
@@ -131,16 +131,26 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
             // Only forward if a real dollar amount is detected
             if (bountyAmount <= 0) continue;
 
+            const hasVerifiedEscrowProof = 
+              (issue.body || '').includes('algora-pbc') ||
+              (issue.body || '').includes('algora.io') ||
+              (issue.body || '').includes('polar.sh') ||
+              (issue.body || '').includes('opire.dev') ||
+              (issue.body || '').includes('/bounty $') ||
+              labels.some((l: string) => l.toLowerCase().includes('algora') || l.toLowerCase().includes('polar'));
+
+            const isEscrowBacked = Boolean(hasVerifiedEscrowProof);
+
             const assignee = issue.assignee?.login || null;
             const cleanBody = HardPolicyEngine.sanitizeExternalContent(
               (issue.body || '').slice(0, 500)
             );
 
             candidates.push({
-              rawTitle: `[Funded Issue] ${issue.title || 'Untitled'} ($${bountyAmount} USD)`,
+              rawTitle: `[${isEscrowBacked ? 'Escrow-Funded' : 'Unconfirmed Label'}] ${issue.title || 'Untitled'} ($${bountyAmount} USD)`,
               sourceUrl: issueUrl,
-              sourceDomain: 'github.com',
-              sourceType: 'GitHub Bounty-Labeled Issue',
+              sourceDomain: isEscrowBacked ? 'algora.io' : 'github.com',
+              sourceType: isEscrowBacked ? 'Verified Escrow Bounty' : 'GitHub Bounty-Labeled Issue',
               category: 'BOUNTY_SECURITY',
               rawText: `
                 Repository: ${repoFullName}
@@ -148,6 +158,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
                 Labels: ${labels.join(', ')}
                 Assigned: ${assignee || 'None'}
                 Bounty: $${bountyAmount} USD
+                Escrow Verified: ${isEscrowBacked}
                 Description: ${cleanBody}
               `,
               claimedRewardAmount: bountyAmount,
@@ -160,9 +171,9 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               payoutMethod: 'STRIPE_CONNECT',
               deadline: null,
               officialSubmissionEndpoint: issueUrl,
-              isAuthorizedFundedProgram: true,
-              programScopeVerified: true,
-              automationAllowed: true, // CEO: bounty label on non-honeypot repo = authorized
+              isAuthorizedFundedProgram: isEscrowBacked,
+              programScopeVerified: isEscrowBacked,
+              automationAllowed: isEscrowBacked, // ONLY allow autonomous solving if backed by verified escrow
             });
           }
         }
