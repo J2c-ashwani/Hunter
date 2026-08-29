@@ -57,6 +57,11 @@ export class DiffSafetyAuditor {
       if (filePath) modifiedFiles.push(filePath);
     }
 
+    // 1.5 Track new/untracked files so they appear in git diff
+    await SandboxManager.execute('git', ['add', '-N', '.'], {
+      cwd: workspaceDir,
+    });
+
     // 2. Get full git diff
     const diffResult = await SandboxManager.execute('git', ['diff', 'HEAD'], {
       cwd: workspaceDir,

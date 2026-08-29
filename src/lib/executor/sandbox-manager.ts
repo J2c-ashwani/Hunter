@@ -235,9 +235,9 @@ export class SandboxManager {
   public static async cloneUpstream(repoUrl: string, targetDir: string): Promise<SandboxExecutionResult> {
     // Ensure clean public URL without embedded credentials
     const cleanUrl = repoUrl.replace(/\/\/[^@]+@/, '//');
-    return this.execute('git', ['clone', '--depth', '50', cleanUrl, targetDir], {
+    return this.execute('git', ['clone', '--depth', '1', '--single-branch', cleanUrl, targetDir], {
       cwd: path.dirname(targetDir),
-      timeoutMs: 120000,
+      timeoutMs: 180000,
     });
   }
 }

@@ -195,10 +195,8 @@ export class AICodeSolver {
   private static selectModel(
     attempt: number,
     bountyUsd: number
-  ): 'gemini-3.6-flash' | 'gemini-3.1-pro-preview' {
-    if (attempt >= 3 && bountyUsd >= this.PRO_ESCALATION_MIN_BOUNTY_USD) {
-      return 'gemini-3.1-pro-preview';
-    }
+  ): 'gemini-3.6-flash' {
+    // Always use gemini-3.6-flash to avoid 429 quota limits on pro preview model
     return 'gemini-3.6-flash';
   }
 
@@ -601,10 +599,19 @@ ${currentFilesSection}
         // Edit: validate search block exists in current file
         const fullPath = path.join(workspaceDir, action.filePath);
         if (!fs.existsSync(fullPath)) {
+          if (!action.search || action.search.trim() === '') {
+            patches.push({
+              filePath: action.filePath,
+              originalContent: '',
+              modifiedContent: action.replace,
+              description: action.description || 'Create new file',
+            });
+            continue;
+          }
           return {
             success: false,
             patches: [],
-            error: `SEARCH_BLOCK_MISMATCH: File does not exist: ${action.filePath}`,
+            error: `SEARCH_BLOCK_MISMATCH: File does not exist: ${action.filePath}. If creating a new file, use type: "new_file" with "content" field or type: "edit" with empty search: "".`,
           };
         }
 

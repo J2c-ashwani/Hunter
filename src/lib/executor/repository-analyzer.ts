@@ -29,7 +29,7 @@ export class RepositoryAnalyzer {
 
     let runtime: RepoAnalysisResult['runtime'] = 'unknown';
     let packageManager: RepoAnalysisResult['packageManager'] = 'unknown';
-    let testCommand: RepoAnalysisResult['testCommand'] = { cmd: 'npm', args: ['test'] };
+    let testCommand: RepoAnalysisResult['testCommand'] = { cmd: 'git', args: ['status'] };
     let buildCommand: RepoAnalysisResult['buildCommand'];
     let lintCommand: RepoAnalysisResult['lintCommand'];
     let typecheckCommand: RepoAnalysisResult['typecheckCommand'];

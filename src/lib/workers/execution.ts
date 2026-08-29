@@ -137,7 +137,7 @@ export class ExecutionWorker {
 
     // 8. Execute via FundedWorkExecutor for Bounties or via Source Adapter
     const isBounty = opp.category === 'BOUNTY_SECURITY' || ['algora.io', 'github.com', 'polar.sh', 'opire.dev'].includes(opp.source_domain);
-    const claimId = `claim-${randomUUID().slice(0, 8)}`; // internal_claim_id
+    const claimId = existingClaim?.id || `claim-${randomUUID().slice(0, 8)}`; // internal_claim_id
 
     try {
       // Record in-flight claim
@@ -146,7 +146,7 @@ export class ExecutionWorker {
           id, opportunity_id, owner_id, idempotency_key, execution_mode,
           execution_status, executed_at, decay_check_passed
         ) VALUES (?, ?, ?, ?, ?, 'EXECUTING', ?, TRUE)
-        ON CONFLICT (id) DO UPDATE SET execution_status = 'EXECUTING', executed_at = ?
+        ON CONFLICT (idempotency_key) DO UPDATE SET execution_status = 'EXECUTING', executed_at = ?, error_message = NULL
       `, [claimId, opp.id, ownerId, idempotencyKey, mode, now, now]);
 
       if (isBounty) {

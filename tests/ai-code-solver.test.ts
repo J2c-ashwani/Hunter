@@ -115,9 +115,9 @@ describe('AI Code Solver (The Brain)', () => {
       expect(m2).toBe('gemini-3.6-flash');
     });
 
-    it('escalates to gemini-3.1-pro-preview on attempt 3 for bounties >= $40', () => {
+    it('uses stable gemini-3.6-flash on attempt 3 to avoid 429 quota limits', () => {
       const m3High = (AICodeSolver as any).selectModel(3, 50);
-      expect(m3High).toBe('gemini-3.1-pro-preview');
+      expect(m3High).toBe('gemini-3.6-flash');
     });
 
     it('stays on gemini-3.6-flash on attempt 3 for cheap bounties (< $40)', () => {
