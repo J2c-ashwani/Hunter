@@ -86,48 +86,78 @@ export class DiscoveryWorker {
     let eligibleCount = 0;
     let scamsRejectedCount = 0;
 
-    for (const adapter of this.adapters) {
-      const scanStart = Date.now();
-      let scanStatus = 'SKIPPED';
-      let scanError: string | null = null;
-      let adapterCandidateCount = 0;
+    // Scan all adapters concurrently in parallel for sub-3-second execution
+    const adapterResults = await Promise.allSettled(
+      this.adapters.map(async (adapter) => {
+        const scanStart = Date.now();
+        let scanStatus = 'SKIPPED';
+        let scanError: string | null = null;
+        let adapterCandidateCount = 0;
 
-      if (!adapter.isAvailable()) {
-        console.warn(`[DiscoveryWorker] Adapter ${adapter.name} circuit is OPEN. Skipping.`);
-        scanStatus = 'CIRCUIT_OPEN';
-        // Record telemetry even for skipped adapters
-        const scanDuration = Date.now() - scanStart;
+        if (!adapter.isAvailable()) {
+          scanStatus = 'CIRCUIT_OPEN';
+          const scanDuration = Date.now() - scanStart;
+          try {
+            await db.execute(`
+              UPDATE source_adapters SET
+                last_scanned_at = ?, last_scan_status = ?, last_scan_duration_ms = ?,
+                last_scan_candidates_found = 0, last_scan_error = ?, updated_at = ?
+              WHERE id = ?
+            `, [now, scanStatus, scanDuration, 'Circuit breaker open', now, adapter.id]);
+          } catch (e) { /* ignore */ }
+          return [];
+        }
+
         try {
-          await db.execute(`
-            UPDATE source_adapters SET
-              last_scanned_at = ?, last_scan_status = ?, last_scan_duration_ms = ?,
-              last_scan_candidates_found = 0, last_scan_error = ?, updated_at = ?
-            WHERE id = ?
-          `, [now, scanStatus, scanDuration, 'Circuit breaker open', now, adapter.id]);
-        } catch (e) { /* ignore */ }
-        continue;
+          const candidates = await adapter.discoverCandidates();
+          adapterCandidateCount = candidates.length;
+          scanStatus = 'SUCCESS';
+          adapter.recordSuccess();
+          const scanDuration = Date.now() - scanStart;
+          try {
+            await db.execute(`
+              UPDATE source_adapters SET
+                last_scanned_at = ?, last_scan_status = ?, last_scan_duration_ms = ?,
+                last_scan_candidates_found = ?, last_scan_error = NULL, updated_at = ?
+              WHERE id = ?
+            `, [now, scanStatus, scanDuration, adapterCandidateCount, now, adapter.id]);
+          } catch (e) { /* ignore */ }
+          return candidates;
+        } catch (err: any) {
+          scanStatus = 'ERROR';
+          scanError = (err.message || 'Discovery error').slice(0, 500);
+          adapter.recordFailure();
+          const scanDuration = Date.now() - scanStart;
+          try {
+            await db.execute(`
+              UPDATE source_adapters SET
+                last_scanned_at = ?, last_scan_status = ?, last_scan_duration_ms = ?,
+                last_scan_candidates_found = 0, last_scan_error = ?, updated_at = ?
+              WHERE id = ?
+            `, [now, scanStatus, scanDuration, scanError, now, adapter.id]);
+          } catch (e) { /* ignore */ }
+          return [];
+        }
+      })
+    );
+
+    const allCandidates = adapterResults.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+    discoveredCount = allCandidates.length;
+
+    for (const candidate of allCandidates) {
+      // Check if already exists by source URL
+      const existing = await db.queryOne('SELECT id FROM opportunities WHERE source_url = ?', [candidate.sourceUrl]) as { id: string } | undefined;
+      if (existing) {
+        continue; // Deduplicated
       }
 
-      try {
-        const candidates = await adapter.discoverCandidates();
-        adapterCandidateCount = candidates.length;
-        discoveredCount += candidates.length;
-        scanStatus = 'SUCCESS';
-
-        for (const candidate of candidates) {
-          // Check if already exists by source URL
-          const existing = await db.queryOne('SELECT id FROM opportunities WHERE source_url = ?', [candidate.sourceUrl]) as { id: string } | undefined;
-          if (existing) {
-            continue; // Deduplicated
-          }
-
-          // 2. Multi-Tier Verification
-          const verification = VerificationEngine.verifyOpportunity(
-            {
-              title: candidate.rawTitle,
-              sourceUrl: candidate.sourceUrl,
-              sourceDomain: candidate.sourceDomain,
-              sourceType: candidate.sourceType,
+      // 2. Multi-Tier Verification
+      const verification = VerificationEngine.verifyOpportunity(
+        {
+          title: candidate.rawTitle,
+          sourceUrl: candidate.sourceUrl,
+          sourceDomain: candidate.sourceDomain,
+          sourceType: candidate.sourceType,
               category: candidate.category,
               rewardAmount: candidate.claimedRewardAmount,
               rewardCurrency: candidate.rewardCurrency,
@@ -324,36 +354,6 @@ export class DiscoveryWorker {
             JSON.stringify({ score })
           ]);
         }
-
-        adapter.recordSuccess();
-      } catch (err: any) {
-        console.error(`[DiscoveryWorker] Error polling adapter ${adapter.name}:`, err);
-        adapter.recordFailure();
-        scanStatus = 'ERROR';
-        scanError = (err.message || 'Unknown error').slice(0, 500);
-      }
-
-      // Record scan telemetry in source_adapters
-      const scanDuration = Date.now() - scanStart;
-      try {
-        await db.execute(`
-          UPDATE source_adapters SET
-            last_scanned_at = ?, last_scan_status = ?, last_scan_duration_ms = ?,
-            last_scan_candidates_found = ?, last_scan_error = ?,
-            total_opportunities_found = total_opportunities_found + ?,
-            consecutive_failures = ?,
-            updated_at = ?
-          WHERE id = ?
-        `, [
-          now, scanStatus, scanDuration, adapterCandidateCount, scanError,
-          adapterCandidateCount,
-          scanStatus === 'ERROR' ? (adapter as any).consecutiveFailures || 0 : 0,
-          now, adapter.id
-        ]);
-      } catch (e) {
-        console.warn(`[DiscoveryWorker] Failed to record scan telemetry for ${adapter.name}:`, e);
-      }
-    }
 
     return { discoveredCount, verifiedCount, eligibleCount, scamsRejectedCount };
   }

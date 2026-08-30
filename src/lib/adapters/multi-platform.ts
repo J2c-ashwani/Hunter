@@ -55,17 +55,13 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
     const candidates: SourceCandidate[] = [];
     const seenUrls = new Set<string>();
 
-    // Strategy 1: GitHub Search for bounty-labeled issues from non-honeypot repos
-    await this.searchGitHubBountyLabels(candidates, seenUrls);
-
-    // Strategy 2: Polar.sh funded issues API
-    await this.searchPolarFundedIssues(candidates, seenUrls);
-
-    // Strategy 3: Opire bounty platform
-    await this.searchOpireBounties(candidates, seenUrls);
-
-    // Strategy 4: Extended Algora org scan (orgs not covered by primary adapter)
-    await this.scanExtendedAlgoraOrgs(candidates, seenUrls);
+    // Execute all 4 platforms concurrently for sub-3-second scan
+    await Promise.allSettled([
+      this.searchGitHubBountyLabels(candidates, seenUrls),
+      this.searchPolarFundedIssues(candidates, seenUrls),
+      this.searchOpireBounties(candidates, seenUrls),
+      this.scanExtendedAlgoraOrgs(candidates, seenUrls),
+    ]);
 
     console.log(`[MultiPlatformBountyAdapter] Discovered ${candidates.length} candidates across all platforms`);
     return candidates;
@@ -87,17 +83,18 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
       'is:issue is:open "/bounty $" in:body -org:SecureBananaLabs -org:NSPG13',
     ];
 
-    for (const q of queries) {
-      try {
-        const url = `https://api.github.com/search/issues?q=${encodeURIComponent(q)}&per_page=15&sort=created&order=desc`;
-        const response = await SafeHttpClient.safeFetch(url, {
-          timeoutMs: 10000,
-          headers: this.getGitHubHeaders(),
-        });
+    await Promise.allSettled(
+      queries.map(async (q) => {
+        try {
+          const url = `https://api.github.com/search/issues?q=${encodeURIComponent(q)}&per_page=10&sort=created&order=desc`;
+          const response = await SafeHttpClient.safeFetch(url, {
+            timeoutMs: 3500,
+            headers: this.getGitHubHeaders(),
+          });
 
-        if (response.ok && response.text) {
-          const data = JSON.parse(response.text);
-          const items = data.items || [];
+          if (response.ok && response.text) {
+            const data = JSON.parse(response.text);
+            const items = data.items || [];
 
           for (const issue of items) {
             const repoUrl = issue.repository_url || '';
@@ -180,8 +177,9 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
       } catch (err) {
         console.warn('[MultiPlatformBountyAdapter] GitHub search error:', (err as Error).message);
       }
-    }
-  }
+    })
+  );
+}
 
   /**
    * Strategy 2: Polar.sh — funded issue pledges
@@ -193,9 +191,9 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
   ): Promise<void> {
     try {
       // Polar.sh public API for funded issues
-      const url = 'https://api.polar.sh/v1/issues/search?have_pledge=true&sorting=newest&limit=20';
+      const url = 'https://api.polar.sh/v1/issues/search?have_pledge=true&sorting=newest&limit=15';
       const response = await SafeHttpClient.safeFetch(url, {
-        timeoutMs: 10000,
+        timeoutMs: 3500,
         headers: {
           'User-Agent': 'ResilientPasteur-MultiPlatform/1.0',
           Accept: 'application/json',
@@ -349,81 +347,83 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
       seenUrls: Set<string>
     ): Promise<void> {
       // Only scan a subset each cycle to stay within rate limits
-      const orgsToScan = VERIFIED_ALGORA_ORGS.slice(0, 6);
+      const orgsToScan = VERIFIED_ALGORA_ORGS.slice(0, 4);
 
-      for (const org of orgsToScan) {
-        try {
-          const url = `https://console.algora.io/org/${org}/bounties?status=open`;
-          const response = await SafeHttpClient.safeFetch(url, {
-            timeoutMs: 8000,
-            headers: { 'User-Agent': 'ResilientPasteur-MultiPlatform/1.0' },
-          });
-
-          if (!response.ok || !response.text) continue;
-          const html = response.text;
-
-          // Skip empty boards
-          if (html.includes('No open bounties') || html.includes('No bounties found')) continue;
-
-          // Extract GitHub issue links and bounty amounts from Algora HTML
-          const issuePattern = /href="(https:\/\/github\.com\/[^"]+\/issues\/\d+)"/g;
-          const amountPattern = /\$(\d+(?:,\d{3})*(?:\.\d{2})?)/g;
-
-          const issueMatches = [...html.matchAll(issuePattern)];
-          const amountMatches = [...html.matchAll(amountPattern)];
-
-          // Pair issues with amounts (Algora lists them in order)
-          for (let idx = 0; idx < issueMatches.length && idx < amountMatches.length; idx++) {
-            const issueUrl = issueMatches[idx][1];
-            const amount = parseFloat(amountMatches[idx][1].replace(/,/g, ''));
-
-            if (seenUrls.has(issueUrl) || amount <= 0 || amount > 10000) continue;
-            seenUrls.add(issueUrl);
-
-            // Extract repo name from issue URL
-            const urlParts = issueUrl.replace('https://github.com/', '').split('/');
-            const repoName = `${urlParts[0]}/${urlParts[1]}`;
-
-            candidates.push({
-              rawTitle: `[Algora/${org}] Funded Issue ($${amount} USD)`,
-              sourceUrl: issueUrl,
-              sourceDomain: 'algora.io',
-              sourceType: `Algora Bounty Board (${org})`,
-              category: 'BOUNTY_SECURITY',
-              rawText: `
-                Platform: Algora
-                Organization: ${org}
-                Repository: ${repoName}
-                Bounty Amount: $${amount} USD
-                Board URL: ${url}
-                Verified Provider Board: true
-              `,
-              claimedRewardAmount: amount,
-              rewardCurrency: 'USD',
-              estimatedTimeSeconds: 3600,
-              requiresCash: false,
-              cashAmountRequired: 0,
-              requiresPurchase: false,
-              requiresNegotiation: false,
-              payoutMethod: 'STRIPE_CONNECT',
-              deadline: null,
-              fundingClass: 'PREFUNDED_VERIFIED',
-              providerBountyId: `${org}-${idx}`,
-              providerStatus: 'OPEN',
-              sponsorIdentity: org,
-              paymentCondition: 'PR_MERGE',
-              authoritativeEvidenceUrl: url,
-              payerReputationPasses: true,
-              officialSubmissionEndpoint: issueUrl,
-              isAuthorizedFundedProgram: true,
-              programScopeVerified: true,
-              automationAllowed: true, // CEO: Algora org board = funded authorization
+      await Promise.allSettled(
+        orgsToScan.map(async (org) => {
+          try {
+            const url = `https://console.algora.io/org/${org}/bounties?status=open`;
+            const response = await SafeHttpClient.safeFetch(url, {
+              timeoutMs: 3500,
+              headers: { 'User-Agent': 'ResilientPasteur-MultiPlatform/1.0' },
             });
+
+            if (!response.ok || !response.text) return;
+            const html = response.text;
+
+            // Skip empty boards
+            if (html.includes('No open bounties') || html.includes('No bounties found')) return;
+
+            // Extract GitHub issue links and bounty amounts from Algora HTML
+            const issuePattern = /href="(https:\/\/github\.com\/[^"]+\/issues\/\d+)"/g;
+            const amountPattern = /\$(\d+(?:,\d{3})*(?:\.\d{2})?)/g;
+
+            const issueMatches = [...html.matchAll(issuePattern)];
+            const amountMatches = [...html.matchAll(amountPattern)];
+
+            // Pair issues with amounts (Algora lists them in order)
+            for (let idx = 0; idx < issueMatches.length && idx < amountMatches.length; idx++) {
+              const issueUrl = issueMatches[idx][1];
+              const amount = parseFloat(amountMatches[idx][1].replace(/,/g, ''));
+
+              if (seenUrls.has(issueUrl) || amount <= 0 || amount > 10000) continue;
+              seenUrls.add(issueUrl);
+
+              // Extract repo name from issue URL
+              const urlParts = issueUrl.replace('https://github.com/', '').split('/');
+              const repoName = `${urlParts[0]}/${urlParts[1]}`;
+
+              candidates.push({
+                rawTitle: `[Algora/${org}] Funded Issue ($${amount} USD)`,
+                sourceUrl: issueUrl,
+                sourceDomain: 'algora.io',
+                sourceType: `Algora Bounty Board (${org})`,
+                category: 'BOUNTY_SECURITY',
+                rawText: `
+                  Platform: Algora
+                  Organization: ${org}
+                  Repository: ${repoName}
+                  Bounty Amount: $${amount} USD
+                  Board URL: ${url}
+                  Verified Provider Board: true
+                `,
+                claimedRewardAmount: amount,
+                rewardCurrency: 'USD',
+                estimatedTimeSeconds: 3600,
+                requiresCash: false,
+                cashAmountRequired: 0,
+                requiresPurchase: false,
+                requiresNegotiation: false,
+                payoutMethod: 'STRIPE_CONNECT',
+                deadline: null,
+                fundingClass: 'PREFUNDED_VERIFIED',
+                providerBountyId: `${org}-${idx}`,
+                providerStatus: 'OPEN',
+                sponsorIdentity: org,
+                paymentCondition: 'PR_MERGE',
+                authoritativeEvidenceUrl: url,
+                payerReputationPasses: true,
+                officialSubmissionEndpoint: issueUrl,
+                isAuthorizedFundedProgram: true,
+                programScopeVerified: true,
+                automationAllowed: true, // CEO: Algora org board = funded authorization
+              });
+            }
+          } catch (err) {
+            console.warn(`[MultiPlatformBountyAdapter] Algora/${org} scan notice:`, (err as Error).message);
           }
-        } catch (err) {
-          console.warn(`[MultiPlatformBountyAdapter] Algora/${org} scan notice:`, (err as Error).message);
-        }
-      }
+        })
+      );
     }
 
   /**

@@ -142,74 +142,75 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
 
       const discoveredOrgs = new Set<string>(AlgoraFundedIssueAdapter.KNOWN_HIGH_SIGNAL_ORGS);
 
-      for (const query of providerWideQueries) {
-        const searchUrl = `https://api.github.com/search/issues?${query}`;
-        const searchRes = await SafeHttpClient.safeFetch(searchUrl, {
-          timeoutMs: 8000,
-          headers: githubHeaders,
-        });
+      // Channel 1: Provider-wide GitHub searches in parallel
+      await Promise.allSettled(
+        providerWideQueries.map(async (query) => {
+          const searchUrl = `https://api.github.com/search/issues?${query}`;
+          const searchRes = await SafeHttpClient.safeFetch(searchUrl, {
+            timeoutMs: 3500,
+            headers: githubHeaders,
+          });
 
-        if (searchRes.ok && searchRes.text) {
-          let searchData: any;
-          try {
-            searchData = JSON.parse(searchRes.text);
-          } catch {
-            continue;
-          }
-
-          for (const item of (searchData.items || [])) {
-            if (!item.html_url || seenUrls.has(item.html_url)) continue;
-            seenUrls.add(item.html_url);
-
-            const repoMatch = item.html_url.match(/github\.com\/([^/]+)\/([^/]+)\/issues\/([0-9]+)/);
-            if (!repoMatch) continue;
-
-            const repoOwner = repoMatch[1];
-            const repoName = repoMatch[2];
-            const issueNumber = repoMatch[3];
-
-            // Dynamically register discovered org to seed cache
-            discoveredOrgs.add(repoOwner.toLowerCase());
-
-            const algoraMatch = (item.body || '').match(/https:\/\/algora\.io\/[^\s\)]+/i);
-            const bountyUrl = algoraMatch ? algoraMatch[0] : `https://algora.io/${repoOwner}/bounties`;
-
-            const audit = await this.verifyCandidateThirteenGates({
-              issueUrl: item.html_url,
-              repoOwner,
-              repoName,
-              issueNumber,
-              bountyProvider: 'Algora',
-              bountyUrl,
-              issueData: item,
-              githubHeaders,
-            });
-
-            if (audit) {
-              candidates.push(this.formatCandidate(audit));
+          if (searchRes.ok && searchRes.text) {
+            let searchData: any;
+            try {
+              searchData = JSON.parse(searchRes.text);
+            } catch {
+              return;
             }
+
+            const items = (searchData.items || []).slice(0, 5);
+            await Promise.allSettled(
+              items.map(async (item: any) => {
+                if (!item.html_url || seenUrls.has(item.html_url)) return;
+                seenUrls.add(item.html_url);
+
+                const repoMatch = item.html_url.match(/github\.com\/([^/]+)\/([^/]+)\/issues\/([0-9]+)/);
+                if (!repoMatch) return;
+
+                const repoOwner = repoMatch[1];
+                const repoName = repoMatch[2];
+                const issueNumber = repoMatch[3];
+
+                discoveredOrgs.add(repoOwner.toLowerCase());
+
+                const algoraMatch = (item.body || '').match(/https:\/\/algora\.io\/[^\s\)]+/i);
+                const bountyUrl = algoraMatch ? algoraMatch[0] : `https://algora.io/${repoOwner}/bounties`;
+
+                const audit = await this.verifyCandidateThirteenGates({
+                  issueUrl: item.html_url,
+                  repoOwner,
+                  repoName,
+                  issueNumber,
+                  bountyProvider: 'Algora',
+                  bountyUrl,
+                  issueData: item,
+                  githubHeaders,
+                });
+
+                if (audit) {
+                  candidates.push(this.formatCandidate(audit));
+                }
+              })
+            );
           }
-        }
-      }
+        })
+      );
 
       // -----------------------------------------------------------------------
-      // CHANNEL 2 (FAST SEED/CACHE): Direct Algora Org Boards
+      // CHANNEL 2 (FAST SEED/CACHE): Direct Algora Org Boards in parallel
       // -----------------------------------------------------------------------
-      const orgsToScan = Array.from(discoveredOrgs).slice(0, 8);
+      const orgsToScan = Array.from(discoveredOrgs).slice(0, 4);
 
-      for (const org of orgsToScan) {
-        const urlPatterns = [
-          `https://algora.io/${org}/bounties?status=open`,
-          `https://algora.io/org/${org}/bounties/community`
-        ];
-
-        for (const boardUrl of urlPatterns) {
-          const boardRes = await SafeHttpClient.safeFetch(boardUrl, { timeoutMs: 6000 });
+      await Promise.allSettled(
+        orgsToScan.map(async (org) => {
+          const boardUrl = `https://algora.io/org/${org}/bounties/community`;
+          const boardRes = await SafeHttpClient.safeFetch(boardUrl, { timeoutMs: 3500 });
 
           if (boardRes.ok && boardRes.text) {
             const issueUrlMatches = Array.from(
               boardRes.text.matchAll(/href="(https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/([0-9]+))"/g)
-            );
+            ).slice(0, 5);
 
             for (const match of issueUrlMatches) {
               const issueUrl = match[1];
@@ -259,8 +260,8 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
               }
             }
           }
-        }
-      }
+        })
+      );
     } catch (err) {
       console.warn('[AlgoraFundedIssueAdapter] Polling warning:', (err as Error).message);
     }

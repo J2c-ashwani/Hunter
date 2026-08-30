@@ -309,7 +309,9 @@ describe('AI Code Solver (The Brain)', () => {
       const db = getDb();
 
       // Seed opportunity
-      const testOppId = `opp-ai-auto-${Date.now()}`;
+      const timestamp = Date.now();
+      const testOppId = `opp-ai-auto-${timestamp}`;
+      const testUrl = `https://github.com/tscircuit/pcb-viewer/issues/${timestamp}`;
       await db.execute(`
         INSERT INTO opportunities (
           id, title, description, category, reward_amount, reward_currency,
@@ -317,8 +319,8 @@ describe('AI Code Solver (The Brain)', () => {
           status, automation_status, source_url, source_domain, source_type, payout_method,
           funding_class, payer_reputation_passes,
           first_seen_at, last_verified_at, created_at, updated_at
-        ) VALUES (?, ?, ?, 'BOUNTY_SECURITY', 50, 'USD', 50.0, 1800, 'ELIGIBLE', 'READY', 'AUTOMATION_ALLOWED', 'https://github.com/tscircuit/pcb-viewer/issues/163', 'algora.io', 'Algora Bounty', 'PAYPAL', 'PREFUNDED_VERIFIED', 1, ?, ?, ?, ?)
-      `, [testOppId, 'Remove disableAutoFocus in favor of focusOnHover', 'Deprecate disableAutoFocus', new Date().toISOString(), new Date().toISOString(), new Date().toISOString(), new Date().toISOString()]);
+        ) VALUES (?, ?, ?, 'BOUNTY_SECURITY', 50, 'USD', 50.0, 1800, 'ELIGIBLE', 'READY', 'AUTOMATION_ALLOWED', ?, 'algora.io', 'Algora Bounty', 'PAYPAL', 'PREFUNDED_VERIFIED', 1, ?, ?, ?, ?)
+      `, [testOppId, 'Remove disableAutoFocus in favor of focusOnHover', 'Deprecate disableAutoFocus', testUrl, new Date().toISOString(), new Date().toISOString(), new Date().toISOString(), new Date().toISOString()]);
 
       // Mock SafeHttpClient for freshness check
       const { SafeHttpClient } = await import('../src/lib/engine/http-client');
