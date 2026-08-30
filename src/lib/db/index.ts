@@ -10,6 +10,7 @@
  */
 
 import { Pool, types } from 'pg';
+import { getPgPool, initPgSchema, seedPgDatabase } from './pg';
 
 // Parse PostgreSQL NUMERIC/DECIMAL (OID 1700) and BIGINT (OID 20) as JavaScript numbers
 types.setTypeParser(1700, (val: string) => parseFloat(val));
@@ -45,7 +46,6 @@ function toNumberedParams(sql: string): string {
 // ── PostgreSQL Client (Production) ────────────────────────────────
 
 function createPgClient(): DbClient {
-  const { getPgPool } = require('./pg');
   const pool = getPgPool();
 
   let schemaReady = false;
@@ -55,7 +55,6 @@ function createPgClient(): DbClient {
     if (schemaReady) return;
     if (schemaPromise) return schemaPromise;
     schemaPromise = (async () => {
-      const { initPgSchema, seedPgDatabase } = await import('./pg');
       await initPgSchema();
       await seedPgDatabase();
       schemaReady = true;
