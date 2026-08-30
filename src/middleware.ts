@@ -8,9 +8,11 @@ import { NextRequest, NextResponse } from 'next/server';
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   
-  // Allow health probe and auth endpoints without credentials
+  // Allow health probe, cron, webhooks, and auth endpoints without credentials
   if (pathname === '/api/health') return NextResponse.next();
   if (pathname.startsWith('/api/auth/')) return NextResponse.next();
+  if (pathname.startsWith('/api/cron/')) return NextResponse.next();
+  if (pathname.startsWith('/api/sales/webhooks/')) return NextResponse.next();
   if (pathname === '/api/emergency-stop' && req.method === 'GET') return NextResponse.next();
   
   // For all other /api/* routes, require auth credentials to be present
