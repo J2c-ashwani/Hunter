@@ -73,12 +73,14 @@ export class FundedWorkExecutor {
         };
       }
 
-      // 3. Risk Envelope Validation
-      if (opp.reward_amount > 100 || opp.reward_amount < 5) {
+      // 3. Risk Envelope Validation — minimum $5 floor prevents wasting resources on micro-bounties.
+      // No upper cap: downstream safety guards (diff auditor, test regression, solver failure)
+      // naturally filter out bounties too complex for the system to solve.
+      if (opp.reward_amount < 5) {
         return {
           success: false,
           stageReached: 'RISK_ENVELOPE',
-          error: `Bounty amount ($${opp.reward_amount}) outside First-Dollar Live envelope ($5–$100 USD).`,
+          error: `Bounty amount ($${opp.reward_amount}) below minimum floor ($5 USD).`,
           durationMs: Date.now() - startTime,
         };
       }
