@@ -181,10 +181,15 @@ export class GeminiClient {
         signal: controller.signal,
       });
 
-      // Automatic 429 Rate Limit backoff retry (free tier window reset)
-      if (res.status === 429) {
-        console.log('[GeminiClient] Rate limited (429). Waiting 12s for free-tier quota window reset...');
-        await new Promise((r) => setTimeout(r, 12000));
+      // Dynamic 429 Rate Limit backoff retry
+      let rateLimitRetries = 0;
+      while (res.status === 429 && rateLimitRetries < 2) {
+        rateLimitRetries++;
+        const errText = await res.clone().text();
+        const retryMatch = errText.match(/retry in ([0-9.]+)s/i);
+        const waitSec = retryMatch ? Math.ceil(parseFloat(retryMatch[1])) + 3 : 25;
+        console.log(`[GeminiClient] Rate limited (429). Waiting ${waitSec}s for quota window reset (attempt ${rateLimitRetries}/2)...`);
+        await new Promise((r) => setTimeout(r, waitSec * 1000));
         res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
