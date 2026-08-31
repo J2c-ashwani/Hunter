@@ -158,7 +158,7 @@ export class GeminiClient {
     }
 
     // Gemini API call
-    const activeGeminiModel = model.includes('pro') ? 'gemini-3.1-pro-preview' : 'gemini-3.6-flash';
+    const activeGeminiModel = 'gemini-3.6-flash';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${activeGeminiModel}:generateContent?key=${geminiKey}`;
 
     const body = JSON.stringify({
@@ -166,6 +166,7 @@ export class GeminiClient {
       generationConfig: {
         maxOutputTokens,
         temperature,
+        responseMimeType: 'application/json',
       },
     });
 
@@ -173,12 +174,23 @@ export class GeminiClient {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-      const res = await fetch(url, {
+      let res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
         signal: controller.signal,
       });
+
+      // Automatic 429 Rate Limit backoff retry (free tier window reset)
+      if (res.status === 429) {
+        console.log('[GeminiClient] Rate limited (429). Waiting 12s for free-tier quota window reset...');
+        await new Promise((r) => setTimeout(r, 12000));
+        res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        });
+      }
 
       clearTimeout(timer);
 

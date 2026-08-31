@@ -84,7 +84,7 @@ export class RepositoryAnalyzer {
       lintCommand = { cmd: 'ruff', args: ['check', '.'] };
     }
     // 3. Go Ecosystem
-    else if (files.has('go.mod')) {
+    else if (files.has('go.mod') || Array.from(files).some(f => f.endsWith('.go'))) {
       runtime = 'go';
       packageManager = 'go';
       testCommand = { cmd: 'go', args: ['test', '-v', './...'] };

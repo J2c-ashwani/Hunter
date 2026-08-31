@@ -68,8 +68,8 @@ export interface AICodeSolverResult {
 
 export class AICodeSolver {
   private static readonly MAX_ATTEMPTS = 3;
-  private static readonly MAX_CONTEXT_FILES = 15;
-  private static readonly MAX_CONTEXT_BYTES = 50 * 1024; // 50KB
+  private static readonly MAX_CONTEXT_FILES = 20;
+  private static readonly MAX_CONTEXT_BYTES = 250 * 1024; // 250KB
   private static readonly PRO_ESCALATION_MIN_BOUNTY_USD = 40;
 
   /**
@@ -341,10 +341,13 @@ export class AICodeSolver {
       const fullPath = path.join(workspaceDir, relPath);
       try {
         const stat = fs.statSync(fullPath);
-        if (stat.size > 20000) continue; // Skip files larger than 20KB individually
+        if (stat.size > 80000) continue; // Skip files larger than 80KB individually
         if (!stat.isFile()) continue;
 
-        const content = fs.readFileSync(fullPath, 'utf8');
+        let content = fs.readFileSync(fullPath, 'utf8');
+        if (content.length > 50000) {
+          content = content.slice(0, 50000) + '\n// ... [truncated for context limit]';
+        }
         const bytesToAdd = Buffer.byteLength(content, 'utf8');
 
         if (totalBytes + bytesToAdd > this.MAX_CONTEXT_BYTES) continue;
@@ -524,9 +527,10 @@ ${currentFilesSection}
    * Parse Gemini response text into solver actions.
    */
   private static parseResponse(text: string): SolverAction[] | null {
+    if (!text || text.trim() === '') return null;
     try {
       // Extract JSON from response (may be wrapped in ```json blocks)
-      let jsonStr = text;
+      let jsonStr = text.trim();
 
       // Try to extract from code fences
       const fenceMatch = text.match(/```(?:json)?\s*\n?([\s\S]*?)```/);
@@ -534,18 +538,32 @@ ${currentFilesSection}
         jsonStr = fenceMatch[1].trim();
       }
 
-      // Try to find JSON array directly
-      const arrayMatch = jsonStr.match(/\[[\s\S]*\]/);
-      if (arrayMatch) {
-        jsonStr = arrayMatch[0];
+      let parsed: any;
+      try {
+        parsed = JSON.parse(jsonStr);
+      } catch {
+        // Fallback: try finding outermost JSON array or object
+        const arrayMatch = jsonStr.match(/\[[\s\S]*\]/);
+        if (arrayMatch) {
+          try { parsed = JSON.parse(arrayMatch[0]); } catch {}
+        }
+        if (!parsed) {
+          const objMatch = jsonStr.match(/\{[\s\S]*\}/);
+          if (objMatch) {
+            try { parsed = JSON.parse(objMatch[0]); } catch {}
+          }
+        }
       }
 
-      const parsed = JSON.parse(jsonStr);
-      if (!Array.isArray(parsed)) return null;
+      const items = Array.isArray(parsed)
+        ? parsed
+        : (parsed?.actions || parsed?.patches || parsed?.edits || (parsed?.filePath ? [parsed] : []));
+
+      if (!Array.isArray(items) || items.length === 0) return null;
 
       const actions: SolverAction[] = [];
-      for (const item of parsed) {
-        if (item.type === 'new_file' && item.filePath && item.content) {
+      for (const item of items) {
+        if (item.type === 'new_file' && item.filePath && item.content !== undefined) {
           actions.push({
             type: 'new_file',
             filePath: item.filePath,
