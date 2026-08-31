@@ -168,6 +168,8 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               payoutMethod: 'STRIPE_CONNECT',
               deadline: null,
               officialSubmissionEndpoint: issueUrl,
+              fundingClass: isEscrowBacked ? 'PREFUNDED_VERIFIED' : undefined,
+              payerReputationPasses: isEscrowBacked ? true : undefined,
               isAuthorizedFundedProgram: isEscrowBacked,
               programScopeVerified: isEscrowBacked,
               automationAllowed: isEscrowBacked, // ONLY allow autonomous solving if backed by verified escrow

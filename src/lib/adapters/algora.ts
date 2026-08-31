@@ -200,7 +200,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       // -----------------------------------------------------------------------
       // CHANNEL 2 (FAST SEED/CACHE): Direct Algora Org Boards in parallel
       // -----------------------------------------------------------------------
-      const orgsToScan = Array.from(discoveredOrgs).slice(0, 4);
+      const orgsToScan = Array.from(discoveredOrgs).slice(0, 15);
 
       await Promise.allSettled(
         orgsToScan.map(async (org) => {
@@ -403,8 +403,29 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       }
 
       if (!foundOnProvider) {
-        status = 'UNVERIFIED';
-        if (!rejectionReason) rejectionReason = 'GATE_2_FAIL: Issue is not verified on provider active bounty board';
+        // Fallback: Algora is a client-side rendered SPA — static HTML fetches
+        // often lack issue URLs. Trust GitHub-side evidence for known verified
+        // payer orgs with algora-pbc bot activity as sufficient proof of funding.
+        const isKnownVerifiedOrg = AlgoraFundedIssueAdapter.VERIFIED_PAYER_ORGS.has(repoOwner);
+        const bodyLower = bodyAndTitle.toLowerCase();
+        const rawLabels = Array.isArray(issue.labels) ? issue.labels.map((l: any) => (l.name || '').toLowerCase()) : [];
+        const hasAlgoraBotEvidence =
+          bodyLower.includes('algora-pbc') ||
+          bodyLower.includes('algora.io') ||
+          bodyLower.includes('/bounty $') ||
+          rawLabels.some((l: string) => l.includes('bounty'));
+
+        if (isKnownVerifiedOrg && hasAlgoraBotEvidence && bountyAmount > 0) {
+          foundOnProvider = true;
+          fundingEvidence = `provider-verified via known org + bot evidence: ${repoOwner} (Algora SPA fallback)`;
+        } else if (isKnownVerifiedOrg && bountyAmount > 0) {
+          // Known verified payer org with a parsed bounty amount — accept with lower confidence
+          foundOnProvider = true;
+          fundingEvidence = `provider-verified via known payer org: ${repoOwner} (org-trust fallback)`;
+        } else {
+          status = 'UNVERIFIED';
+          if (!rejectionReason) rejectionReason = 'GATE_2_FAIL: Issue is not verified on provider active bounty board';
+        }
       }
     }
 

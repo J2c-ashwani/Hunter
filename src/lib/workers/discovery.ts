@@ -145,11 +145,12 @@ export class DiscoveryWorker {
     discoveredCount = allCandidates.length;
 
     for (const candidate of allCandidates) {
-      // Check if already exists by source URL
-      const existing = await db.queryOne('SELECT id FROM opportunities WHERE source_url = ?', [candidate.sourceUrl]) as { id: string } | undefined;
-      if (existing) {
-        continue; // Deduplicated
-      }
+      // Note: We intentionally do NOT skip existing candidates here.
+      // The INSERT ... ON CONFLICT (source_url) DO UPDATE below handles dedup
+      // while also refreshing funding_class, automation_status, and status
+      // with the latest adapter evidence on each discovery cycle.
+      // Look up existing ID so evidence/audit FKs reference the correct record.
+      const existingOpp = await db.queryOne('SELECT id FROM opportunities WHERE source_url = ?', [candidate.sourceUrl]) as { id: string } | undefined;
 
       // 2. Multi-Tier Verification
       const verification = VerificationEngine.verifyOpportunity(
@@ -169,7 +170,7 @@ export class DiscoveryWorker {
             candidate.rawText
           );
 
-          const oppId = `opp-${randomUUID().slice(0, 8)}`;
+          const oppId = existingOpp?.id || `opp-${randomUUID().slice(0, 8)}`;
 
           if (!verification.verified) {
             // Rejected / Scam suspected
@@ -303,8 +304,12 @@ export class DiscoveryWorker {
               money_per_minute = EXCLUDED.money_per_minute,
               priority_score = EXCLUDED.priority_score,
               priority_tier = EXCLUDED.priority_tier,
-              automation_status = EXCLUDED.automation_status,
-              status = CASE WHEN opportunities.status IN ('RESEARCH_DISCOVERED', 'READY', 'QUALIFIED') THEN EXCLUDED.status ELSE opportunities.status END,
+              automation_status = CASE WHEN EXCLUDED.automation_status = 'AUTOMATION_ALLOWED' THEN 'AUTOMATION_ALLOWED' ELSE opportunities.automation_status END,
+              status = CASE
+                WHEN opportunities.status IN ('EXECUTION_SUBMITTED', 'EXECUTION_FAILED', 'SETTLED', 'HUMAN_REQUIRED', 'EXPIRED', 'SCAM_SUSPECTED') THEN opportunities.status
+                WHEN EXCLUDED.status = 'READY' THEN 'READY'
+                WHEN opportunities.status = 'READY' THEN 'READY'
+                ELSE EXCLUDED.status END,
               last_verified_at = EXCLUDED.last_verified_at,
               updated_at = EXCLUDED.updated_at
           `, [
@@ -329,6 +334,7 @@ export class DiscoveryWorker {
               id, opportunity_id, source_url, terms_snapshot_text, reward_proof_text,
               eligibility_citations, automation_permission_citations, sha256_hash, captured_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
           `, [
             `evid-${randomUUID().slice(0, 8)}`,
             oppId,
@@ -354,6 +360,24 @@ export class DiscoveryWorker {
             JSON.stringify({ score })
           ]);
         }
+
+    // Catch-up promotion: Verified opportunities from previous cycles that were
+    // ingested before the pipeline fixes may still be stuck at RESEARCH_DISCOVERED.
+    // If they have PREFUNDED_VERIFIED funding class and AUTOMATION_ALLOWED status,
+    // they already meet all qualification criteria — promote them to READY.
+    const promoted = await db.execute(`
+      UPDATE opportunities SET
+        status = 'READY',
+        updated_at = ?
+      WHERE status = 'RESEARCH_DISCOVERED'
+        AND automation_status = 'AUTOMATION_ALLOWED'
+        AND funding_class = 'PREFUNDED_VERIFIED'
+        AND reward_amount > 0
+        AND cash_required = 0
+    `, [now]);
+    if (promoted.rowCount > 0) {
+      console.log(`[DiscoveryWorker] Catch-up promoted ${promoted.rowCount} verified opportunities to READY`);
+    }
 
     return { discoveredCount, verifiedCount, eligibleCount, scamsRejectedCount };
   }
