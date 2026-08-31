@@ -43,6 +43,10 @@ export class GeminiClient {
     'gemini-3.1-pro-preview': 10.00,
   };
 
+  // Free-tier pacing: enforce minimum interval between LLM calls to stay within 20 RPM free ceiling
+  private static lastRequestTimestamp = 0;
+  private static readonly MIN_REQUEST_INTERVAL_MS = 4000;
+
   // Cumulative cost tracker for the current process lifetime
   private static cumulativeCostUsd = 0;
   private static readonly DEFAULT_MAX_COST_USD = 0.50;
@@ -171,6 +175,14 @@ export class GeminiClient {
     });
 
     try {
+      // Free-tier pacing: ensure at least 4s between consecutive requests
+      const now = Date.now();
+      const elapsed = now - this.lastRequestTimestamp;
+      if (elapsed < this.MIN_REQUEST_INTERVAL_MS) {
+        await new Promise((r) => setTimeout(r, this.MIN_REQUEST_INTERVAL_MS - elapsed));
+      }
+      this.lastRequestTimestamp = Date.now();
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -181,15 +193,16 @@ export class GeminiClient {
         signal: controller.signal,
       });
 
-      // Dynamic 429 Rate Limit backoff retry
+      // Dynamic 429 Rate Limit backoff retry (up to 4 attempts)
       let rateLimitRetries = 0;
-      while (res.status === 429 && rateLimitRetries < 2) {
+      while (res.status === 429 && rateLimitRetries < 4) {
         rateLimitRetries++;
         const errText = await res.clone().text();
         const retryMatch = errText.match(/retry in ([0-9.]+)s/i);
-        const waitSec = retryMatch ? Math.ceil(parseFloat(retryMatch[1])) + 3 : 25;
-        console.log(`[GeminiClient] Rate limited (429). Waiting ${waitSec}s for quota window reset (attempt ${rateLimitRetries}/2)...`);
+        const waitSec = retryMatch ? Math.ceil(parseFloat(retryMatch[1])) + 3 : 30;
+        console.log(`[GeminiClient] Free tier rate limit (429). Waiting ${waitSec}s for window reset (attempt ${rateLimitRetries}/4)...`);
         await new Promise((r) => setTimeout(r, waitSec * 1000));
+        this.lastRequestTimestamp = Date.now();
         res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
