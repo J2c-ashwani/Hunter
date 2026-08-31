@@ -12,17 +12,6 @@ import { Opportunity, OpportunityCategory } from '@/types';
 import { SafeHttpClient } from '../engine/http-client';
 import { HardPolicyEngine } from '../engine/policy';
 
-/** Known honeypot repos/orgs — hard-rejected at ingestion */
-const HONEYPOT_BLOCKLIST = new Set([
-  'SecureBananaLabs/bug-bounty',
-  'xevrion-v2/agent-playground',
-  'NSPG13/agent-bounties',
-  'UnsafeLabs/Bounty-Hunters',
-  'WillSmithTE/qdrant-qdrant',
-  'tine1117/oss-hunter-livefire',
-  'zhangjiayang6835-cyber/bounty-plaza',
-]);
-
 /** Orgs known to actually fund Algora bounties (verified historically) */
 const VERIFIED_ALGORA_ORGS = [
   'calcom', 'comet-ml', 'documenso', 'keephq',
@@ -102,21 +91,9 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
             const repoFullName = repoParts.join('/');
 
             // Skip honeypots and agent evaluation fixtures
-            const lowerName = repoFullName.toLowerCase();
-            if (
-              HONEYPOT_BLOCKLIST.has(repoFullName) ||
-              lowerName.includes('securebanana') ||
-              lowerName.includes('agent-bounties') ||
-              lowerName.includes('bounty-hunters') ||
-              lowerName.includes('livefire') ||
-              lowerName.includes('agent-playground') ||
-              lowerName.includes('bounty-hunter-test') ||
-              lowerName.includes('agent-trap') ||
-              lowerName.includes('bounty-scout') ||
-              lowerName.includes('bounty-trap') ||
-              lowerName.includes('slopstation') ||
-              lowerName.includes('agent-eval')
-            ) continue;
+            if (HardPolicyEngine.isHoneypotOrFixture(repoFullName) || HardPolicyEngine.isHoneypotOrFixture(issue.html_url || '')) {
+              continue;
+            }
 
             const issueUrl = issue.html_url || '';
             if (seenUrls.has(issueUrl)) continue;
@@ -218,7 +195,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
           if (pledgeAmount <= 0) continue;
 
           const repoName = `${issue.repository?.organization?.name || ''}/${issue.repository?.name || ''}`;
-          if (HONEYPOT_BLOCKLIST.has(repoName)) continue;
+          if (HardPolicyEngine.isHoneypotOrFixture(repoName) || HardPolicyEngine.isHoneypotOrFixture(issueUrl)) continue;
 
           const cleanTitle = HardPolicyEngine.sanitizeExternalContent(issue.title || '');
 
@@ -295,7 +272,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
             if (amount <= 0) continue;
 
             const repoName = bounty.repository || bounty.project || 'unknown';
-            if (HONEYPOT_BLOCKLIST.has(repoName)) continue;
+            if (HardPolicyEngine.isHoneypotOrFixture(repoName) || HardPolicyEngine.isHoneypotOrFixture(issueUrl)) continue;
 
             const cleanTitle = HardPolicyEngine.sanitizeExternalContent(bounty.title || '');
 
@@ -384,6 +361,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               // Extract repo name from issue URL
               const urlParts = issueUrl.replace('https://github.com/', '').split('/');
               const repoName = `${urlParts[0]}/${urlParts[1]}`;
+              if (HardPolicyEngine.isHoneypotOrFixture(repoName) || HardPolicyEngine.isHoneypotOrFixture(issueUrl)) continue;
 
               candidates.push({
                 rawTitle: `[Algora/${org}] Funded Issue ($${amount} USD)`,

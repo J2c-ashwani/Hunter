@@ -13,6 +13,47 @@ export interface PolicyCheckResult {
 }
 
 export class HardPolicyEngine {
+  /** Known honeypot repos, agent evaluation fixtures, and practice benchmarks */
+  public static readonly HONEYPOT_BLOCKLIST = new Set([
+    'xevrion-v2/agent-playground',
+    'SecureBananaLabs/bug-bounty',
+    'tine1117/oss-hunter-livefire',
+    'NSPG13/agent-bounties',
+    'UnsafeLabs/Bounty-Hunters',
+    'WillSmithTE/qdrant-qdrant',
+    'zhangjiayang6835-cyber/bounty-plaza',
+  ]);
+
+  /**
+   * Checks if a repository name or URL belongs to a known honeypot or evaluation fixture.
+   */
+  public static isHoneypotOrFixture(repoOrUrl: string): boolean {
+    if (!repoOrUrl) return false;
+    const cleaned = repoOrUrl.replace(/^https?:\/\/github\.com\//i, '').trim();
+    const parts = cleaned.split('/');
+    const repoFullName = parts.slice(0, 2).join('/');
+    const lower = repoFullName.toLowerCase();
+
+    if (this.HONEYPOT_BLOCKLIST.has(repoFullName)) return true;
+
+    const honeypotKeywords = [
+      'agent-playground',
+      'agent-bounties',
+      'bounty-hunter',
+      'livefire',
+      'agent-trap',
+      'bounty-trap',
+      'agent-eval',
+      'securebanana',
+      'slopstation',
+      'bounty-plaza',
+      'bounty-scout',
+      'bounty-hunter-test',
+    ];
+
+    return honeypotKeywords.some((keyword) => lower.includes(keyword));
+  }
+
   /**
    * PROMPT INJECTION SHIELD:
    * Sanitizes untrusted external text from third-party websites or search results.

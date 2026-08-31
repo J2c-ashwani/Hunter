@@ -19,6 +19,7 @@ import { IssueSolver, CodePatch } from './issue-solver';
 import { GitHubContributionClient } from './github-contribution-client';
 import { ProviderClaimClient } from './provider-claim-client';
 import { SafeHttpClient } from '../engine/http-client';
+import { HardPolicyEngine } from '../engine/policy';
 import { Opportunity, PullRequestProof } from '@/types';
 
 export interface ExecutorRunOptions {
@@ -96,6 +97,17 @@ export class FundedWorkExecutor {
           success: false,
           stageReached: 'FUNDING_CLASS_CHECK',
           error: `Disqualified by Funding Class Policy: ${fundingClass}. Autonomous solver only executes Class A (PREFUNDED_VERIFIED) or Class B (PAYMENT_COMMITMENT_VERIFIED with verified reputation).`,
+          durationMs: Date.now() - startTime,
+        };
+      }
+
+      // 3.6 Honeypot & Agent Test Fixture Gate
+      if (HardPolicyEngine.isHoneypotOrFixture(opp.source_url || '')) {
+        await db.execute("UPDATE opportunities SET status = 'SCAM_SUSPECTED', status_reason = 'Blocked by Honeypot/Agent Fixture Blocklist', updated_at = ? WHERE id = ?", [now, opp.id]);
+        return {
+          success: false,
+          stageReached: 'HONEYPOT_CHECK',
+          error: `Rejected: Repository is a known honeypot, benchmark, or practice sandbox: ${opp.source_url}`,
           durationMs: Date.now() - startTime,
         };
       }

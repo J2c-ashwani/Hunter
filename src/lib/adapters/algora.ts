@@ -485,6 +485,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       repoNameLower.includes('agent-eval');
 
     if (isAgentFixture) {
+      status = 'UNVERIFIED';
       riskFlags.push('AGENT_EVAL_FIXTURE_BLOCKED');
       if (!rejectionReason) rejectionReason = 'GATE_REAL_PAYABLE_TASK_FAIL: Repository is an agent test fixture / benchmark sandbox, not a commercial bounty';
     }

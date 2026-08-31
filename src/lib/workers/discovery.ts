@@ -16,6 +16,7 @@ import { VerificationEngine } from '../engine/verification';
 import { EligibilityEngine } from '../engine/eligibility';
 import { ScoringEngine } from '../engine/scoring';
 import { PurposeCodeEngine } from '../engine/purpose-code';
+import { HardPolicyEngine } from '../engine/policy';
 import { OwnerProfile, Opportunity, PriorityTier, UrgencyLevel, PayoutMethodType, FundingClass } from '@/types';
 import { randomUUID } from 'crypto';
 
@@ -145,6 +146,13 @@ export class DiscoveryWorker {
     discoveredCount = allCandidates.length;
 
     for (const candidate of allCandidates) {
+      // GLOBAL HONEYPOT GATE — authoritative blocklist applied regardless of adapter source.
+      // This is the single choke-point that prevents agent benchmarks, practice fixtures,
+      // and honeypot repos from ever entering the database or execution pipeline.
+      if (HardPolicyEngine.isHoneypotOrFixture(candidate.sourceUrl)) {
+        continue; // Hard-reject honeypot — never enters DB
+      }
+
       // Note: We intentionally do NOT skip existing candidates here.
       // The INSERT ... ON CONFLICT (source_url) DO UPDATE below handles dedup
       // while also refreshing funding_class, automation_status, and status
@@ -361,7 +369,29 @@ export class DiscoveryWorker {
           ]);
         }
 
-    // Catch-up promotion: Verified opportunities from previous cycles that were
+    // 1. Quarantine any previously ingested honeypot/fixture opportunities in the DB
+    await db.execute(`
+      UPDATE opportunities SET
+        status = 'SCAM_SUSPECTED',
+        automation_status = 'RESEARCH_ONLY',
+        status_reason = 'Disqualified: Repository is an agent test fixture / benchmark honeypot',
+        updated_at = ?
+      WHERE (
+        source_url LIKE '%agent-playground%' OR
+        source_url LIKE '%securebanana%' OR
+        source_url LIKE '%agent-bounties%' OR
+        source_url LIKE '%bounty-hunters%' OR
+        source_url LIKE '%livefire%' OR
+        source_url LIKE '%agent-trap%' OR
+        source_url LIKE '%bounty-trap%' OR
+        source_url LIKE '%agent-eval%' OR
+        source_url LIKE '%slopstation%' OR
+        source_url LIKE '%bounty-plaza%' OR
+        source_url LIKE '%bounty-scout%'
+      ) AND status != 'SCAM_SUSPECTED'
+    `, [now]);
+
+    // 2. Catch-up promotion: Verified opportunities from previous cycles that were
     // ingested before the pipeline fixes may still be stuck at RESEARCH_DISCOVERED.
     // If they have PREFUNDED_VERIFIED funding class and AUTOMATION_ALLOWED status,
     // they already meet all qualification criteria — promote them to READY.
@@ -374,6 +404,17 @@ export class DiscoveryWorker {
         AND funding_class = 'PREFUNDED_VERIFIED'
         AND reward_amount > 0
         AND cash_required = 0
+        AND source_url NOT LIKE '%agent-playground%'
+        AND source_url NOT LIKE '%securebanana%'
+        AND source_url NOT LIKE '%agent-bounties%'
+        AND source_url NOT LIKE '%bounty-hunters%'
+        AND source_url NOT LIKE '%livefire%'
+        AND source_url NOT LIKE '%agent-trap%'
+        AND source_url NOT LIKE '%bounty-trap%'
+        AND source_url NOT LIKE '%agent-eval%'
+        AND source_url NOT LIKE '%slopstation%'
+        AND source_url NOT LIKE '%bounty-plaza%'
+        AND source_url NOT LIKE '%bounty-scout%'
     `, [now]);
     if (promoted.rowCount > 0) {
       console.log(`[DiscoveryWorker] Catch-up promoted ${promoted.rowCount} verified opportunities to READY`);
