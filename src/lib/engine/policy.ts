@@ -22,6 +22,11 @@ export class HardPolicyEngine {
     'UnsafeLabs/Bounty-Hunters',
     'WillSmithTE/qdrant-qdrant',
     'zhangjiayang6835-cyber/bounty-plaza',
+    'theselfish/SlopStation13',
+    'NEXAITECHAU/gh-disc-54891-tenstorrent-tt-metal',
+    'NEXAITECHAU/gh-disc-54886-tenstorrent-tt-metal',
+    'Nexussyn/ai-growth-platform',
+    '10xdev4u-alt/yc-launch-monitor',
   ]);
 
   /**
@@ -32,7 +37,7 @@ export class HardPolicyEngine {
     const cleaned = repoOrUrl.replace(/^https?:\/\/github\.com\//i, '').trim();
     const parts = cleaned.split('/');
     const repoFullName = parts.slice(0, 2).join('/');
-    const lower = repoFullName.toLowerCase();
+    const lower = cleaned.toLowerCase();
 
     if (this.HONEYPOT_BLOCKLIST.has(repoFullName)) return true;
 
@@ -49,6 +54,9 @@ export class HardPolicyEngine {
       'bounty-plaza',
       'bounty-scout',
       'bounty-hunter-test',
+      'nexaitechau',
+      'nex-agent',
+      'unsafelabs',
     ];
 
     return honeypotKeywords.some((keyword) => lower.includes(keyword));

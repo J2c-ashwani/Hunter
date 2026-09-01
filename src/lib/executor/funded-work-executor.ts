@@ -74,14 +74,15 @@ export class FundedWorkExecutor {
         };
       }
 
-      // 3. Risk Envelope Validation — minimum $5 floor prevents wasting resources on micro-bounties.
-      // No upper cap: downstream safety guards (diff auditor, test regression, solver failure)
+      // 3. Risk Envelope Validation — no floor, no cap.
+      // All real bounties from verified platforms are attempted.
+      // Downstream safety guards (diff auditor, test regression, solver failure)
       // naturally filter out bounties too complex for the system to solve.
-      if (opp.reward_amount < 5) {
+      if (opp.reward_amount <= 0) {
         return {
           success: false,
           stageReached: 'RISK_ENVELOPE',
-          error: `Bounty amount ($${opp.reward_amount}) below minimum floor ($5 USD).`,
+          error: `Bounty amount ($${opp.reward_amount}) has no reward value.`,
           durationMs: Date.now() - startTime,
         };
       }

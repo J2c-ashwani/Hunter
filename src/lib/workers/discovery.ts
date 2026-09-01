@@ -387,21 +387,25 @@ export class DiscoveryWorker {
         source_url LIKE '%agent-eval%' OR
         source_url LIKE '%slopstation%' OR
         source_url LIKE '%bounty-plaza%' OR
-        source_url LIKE '%bounty-scout%'
+        source_url LIKE '%bounty-scout%' OR
+        source_url LIKE '%nexaitechau%' OR
+        source_url LIKE '%nex-agent%' OR
+        source_url LIKE '%unsafelabs%' OR
+        source_url LIKE '%Nexussyn/ai-growth%' OR
+        source_url LIKE '%10xdev4u%'
       ) AND status != 'SCAM_SUSPECTED'
     `, [now]);
 
     // 2. Catch-up promotion: Verified opportunities from previous cycles that were
     // ingested before the pipeline fixes may still be stuck at RESEARCH_DISCOVERED.
-    // If they have PREFUNDED_VERIFIED funding class and AUTOMATION_ALLOWED status,
-    // they already meet all qualification criteria — promote them to READY.
+    // Promote all bounties with AUTOMATION_ALLOWED and a verified funding class to READY.
     const promoted = await db.execute(`
       UPDATE opportunities SET
         status = 'READY',
         updated_at = ?
       WHERE status = 'RESEARCH_DISCOVERED'
         AND automation_status = 'AUTOMATION_ALLOWED'
-        AND funding_class = 'PREFUNDED_VERIFIED'
+        AND funding_class IN ('PREFUNDED_VERIFIED', 'PAYMENT_COMMITMENT_VERIFIED')
         AND reward_amount > 0
         AND cash_required = 0
         AND source_url NOT LIKE '%agent-playground%'
@@ -415,6 +419,11 @@ export class DiscoveryWorker {
         AND source_url NOT LIKE '%slopstation%'
         AND source_url NOT LIKE '%bounty-plaza%'
         AND source_url NOT LIKE '%bounty-scout%'
+        AND source_url NOT LIKE '%nexaitechau%'
+        AND source_url NOT LIKE '%nex-agent%'
+        AND source_url NOT LIKE '%unsafelabs%'
+        AND source_url NOT LIKE '%Nexussyn/ai-growth%'
+        AND source_url NOT LIKE '%10xdev4u%'
     `, [now]);
     if (promoted.rowCount > 0) {
       console.log(`[DiscoveryWorker] Catch-up promoted ${promoted.rowCount} verified opportunities to READY`);

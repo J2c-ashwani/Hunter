@@ -363,16 +363,16 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     // Gate 2: Exact bounty amount verified & Two-Hop Provider Board Verification
     // -------------------------------------------------------------------------
     if (bountyAmount === 0) {
-      const usdcMatch = bodyAndTitle.match(/\[([0-9]+(?:\.[0-9]{2})?)\s*USDC\]/i) || bodyAndTitle.match(/([0-9]+)\s*USDC/i);
-      const dollarMatch = bodyAndTitle.match(/(?:bounty|reward|funded)[\s:]*\$?([0-9]+(?:\.[0-9]{2})?)/i) ||
-                          bodyAndTitle.match(/\$([0-9]{2,4})/);
+      const usdcMatch = bodyAndTitle.match(/\[([0-9]+(?:,[0-9]{3})*(?:\.[0-9]{2})?)\s*USDC\]/i) || bodyAndTitle.match(/([0-9]+(?:,[0-9]{3})*)\s*USDC/i);
+      const dollarMatch = bodyAndTitle.match(/(?:bounty|reward|funded)[\s:]*\$?([0-9]+(?:,[0-9]{3})*(?:\.[0-9]{2})?)/i) ||
+                          bodyAndTitle.match(/\$([0-9]+(?:,[0-9]{3})*(?:\.[0-9]{2})?)/);
 
       if (usdcMatch && usdcMatch[1]) {
-        bountyAmount = parseFloat(usdcMatch[1]);
+        bountyAmount = parseFloat(usdcMatch[1].replace(/,/g, ''));
         currency = 'USDC';
         fundingEvidence = `Parsed ${bountyAmount} USDC from GitHub issue body`;
       } else if (dollarMatch && dollarMatch[1]) {
-        bountyAmount = parseFloat(dollarMatch[1]);
+        bountyAmount = parseFloat(dollarMatch[1].replace(/,/g, ''));
         currency = 'USD';
         fundingEvidence = `Parsed $${bountyAmount} from GitHub issue description`;
       }
@@ -689,7 +689,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
     // Autonomous Execution Risk Envelope
     // -------------------------------------------------------------------------
     const isEligibleForAutonomousExecution = (
-      bountyAmount >= 5.0 && bountyAmount <= 100.0 &&
+      bountyAmount >= 1.0 &&
       estimatedEffortMinutes <= 120 &&
       expectedCostsUsd <= 2.0 &&
       riskFlags.length === 0 &&

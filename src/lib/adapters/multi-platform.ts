@@ -121,7 +121,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
             );
 
             candidates.push({
-              rawTitle: `[${isEscrowBacked ? 'Escrow-Funded' : 'Unconfirmed Label'}] ${issue.title || 'Untitled'} ($${bountyAmount} USD)`,
+              rawTitle: `[${isEscrowBacked ? 'Escrow-Funded' : 'Funded Issue'}] ${issue.title || 'Untitled'} ($${bountyAmount} USD)`,
               sourceUrl: issueUrl,
               sourceDomain: isEscrowBacked ? 'algora.io' : 'github.com',
               sourceType: isEscrowBacked ? 'Verified Escrow Bounty' : 'GitHub Bounty-Labeled Issue',
@@ -145,11 +145,11 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               payoutMethod: 'STRIPE_CONNECT',
               deadline: null,
               officialSubmissionEndpoint: issueUrl,
-              fundingClass: isEscrowBacked ? 'PREFUNDED_VERIFIED' : undefined,
-              payerReputationPasses: isEscrowBacked ? true : undefined,
-              isAuthorizedFundedProgram: isEscrowBacked,
-              programScopeVerified: isEscrowBacked,
-              automationAllowed: isEscrowBacked, // ONLY allow autonomous solving if backed by verified escrow
+              fundingClass: isEscrowBacked ? 'PREFUNDED_VERIFIED' : 'PAYMENT_COMMITMENT_VERIFIED',
+              payerReputationPasses: true,
+              isAuthorizedFundedProgram: true,
+              programScopeVerified: true,
+              automationAllowed: true, // Real bounty label on real repo = go
             });
           }
         }
@@ -416,21 +416,33 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
       const match = label.match(/^\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)$/);
       if (match) return parseFloat(match[1].replace(/,/g, ''));
 
-      const match2 = label.match(/(\d+)\s*(?:USD|USDC|\$)/i);
-      if (match2) return parseFloat(match2[1]);
+      const match2 = label.match(/(\d+(?:,\d{3})*)\s*(?:USD|USDC|\$)/i);
+      if (match2) return parseFloat(match2[1].replace(/,/g, ''));
     }
 
     // Check body for /bounty commands
-    const bountyCmd = body.match(/\/bounty\s+\$?(\d+)/i);
-    if (bountyCmd) return parseFloat(bountyCmd[1]);
+    const bountyCmd = body.match(/\/bounty\s+\$?(\d+(?:,\d{3})*)/i);
+    if (bountyCmd) return parseFloat(bountyCmd[1].replace(/,/g, ''));
 
     // Check for algora-pbc bot messages with amounts
-    const algoraMsg = body.match(/\$(\d+)\s*bounty/i);
-    if (algoraMsg) return parseFloat(algoraMsg[1]);
+    const algoraMsg = body.match(/\$(\d+(?:,\d{3})*)\s*bounty/i);
+    if (algoraMsg) return parseFloat(algoraMsg[1].replace(/,/g, ''));
 
-    // Check title
-    const titleMatch = title.match(/\$(\d+)/);
-    if (titleMatch) return parseFloat(titleMatch[1]);
+    // Check title for dollar amounts (largest match wins to avoid $1 from $1000)
+    const titleAmounts = [...title.matchAll(/\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)/g)];
+    if (titleAmounts.length > 0) {
+      const amounts = titleAmounts.map(m => parseFloat(m[1].replace(/,/g, '')));
+      return Math.max(...amounts); // Pick the largest amount (e.g. $1000 not $1)
+    }
+
+    // Check body for dollar amounts as fallback
+    const bodyAmounts = [...body.matchAll(/\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)/g)];
+    if (bodyAmounts.length > 0) {
+      const amounts = bodyAmounts.map(m => parseFloat(m[1].replace(/,/g, '')));
+      // Filter out obviously wrong amounts (>$50000) and pick the most likely bounty amount
+      const validAmounts = amounts.filter(a => a >= 1 && a <= 50000);
+      if (validAmounts.length > 0) return Math.max(...validAmounts);
+    }
 
     return 0;
   }

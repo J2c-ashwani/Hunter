@@ -67,7 +67,7 @@ export interface AICodeSolverResult {
 }
 
 export class AICodeSolver {
-  private static readonly MAX_ATTEMPTS = 3;
+  private static readonly MAX_ATTEMPTS = 5;
   private static readonly MAX_CONTEXT_FILES = 20;
   private static readonly MAX_CONTEXT_BYTES = 250 * 1024; // 250KB
   private static readonly PRO_ESCALATION_MIN_BOUNTY_USD = 40;
