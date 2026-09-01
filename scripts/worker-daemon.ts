@@ -27,7 +27,7 @@ import { DiscoveryWorker } from '../src/lib/workers/discovery';
 import { ExecutionWorker } from '../src/lib/workers/execution';
 import { PayoutMonitorWorker } from '../src/lib/workers/payout-monitor';
 import { QueueResilienceManager } from '../src/lib/workers/queue-resilience';
-import { MaintainerMonitor } from '../src/lib/executor/maintainer-monitor';
+import { PostPRWorker } from '../src/lib/executor/post-pr-worker';
 import { PayoutReconciler } from '../src/lib/executor/payout-reconciler';
 import { getDb, closeDb } from '../src/lib/db';
 
@@ -107,11 +107,17 @@ async function executeDaemonCycle() {
       console.log('[Daemon] 2. Auto-execution disabled in settings. Skipping execution.');
     }
 
-    // 3. MAINTAINER & PAYOUT RECONCILIATION
-    console.log('[Daemon] 3. Monitoring submitted PRs and payment rails for cleared receipts...');
-    const prReconcile = await MaintainerMonitor.reconcileOpenClaims();
-    if (prReconcile.mergedCount > 0) {
-      console.log(`[Daemon] -> PRs Merged Upstream: ${prReconcile.mergedCount} (advanced to MERGED status)`);
+    // 3. POST-PR LIFECYCLE & RECONCILIATION
+    console.log('[Daemon] 3. Monitoring submitted PRs, CI checks, maintainer feedback & payment rails...');
+    const postPrResult = await PostPRWorker.processOpenClaims();
+    if (postPrResult.revisionsPushed > 0) {
+      console.log(`[Daemon] -> Revisions Pushed to GitHub: ${postPrResult.revisionsPushed}`);
+    }
+    if (postPrResult.claimsSubmitted > 0) {
+      console.log(`[Daemon] -> Provider Claims Submitted: ${postPrResult.claimsSubmitted}`);
+    }
+    if (postPrResult.mergedCount > 0) {
+      console.log(`[Daemon] -> PRs Merged Upstream: ${postPrResult.mergedCount} (advanced to MERGED status)`);
     }
 
     const payoutSettlement = await PayoutReconciler.reconcilePayouts();

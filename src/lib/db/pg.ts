@@ -308,6 +308,23 @@ export async function initPgSchema(): Promise<void> {
     await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS authoritative_evidence_url TEXT`);
     await client.query(`ALTER TABLE opportunities ADD COLUMN IF NOT EXISTS payer_reputation_passes BOOLEAN DEFAULT FALSE`);
 
+    // Post-PR Lifecycle, Revision Loop & Provider Claim Tracking Migrations
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS revision_count INTEGER DEFAULT 0`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS current_head_sha VARCHAR(64)`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS last_processed_head_sha VARCHAR(64)`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS last_ci_status VARCHAR(32) DEFAULT 'UNKNOWN'`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS last_ci_checked_at TIMESTAMPTZ`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS last_processed_review_id VARCHAR(64)`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS last_processed_comment_id VARCHAR(64)`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS last_feedback_hash VARCHAR(64)`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS provider_claim_status VARCHAR(32) DEFAULT 'UNSUBMITTED'`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS provider_claim_reference VARCHAR(255)`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS provider_claim_url TEXT`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS provider_claim_submitted_at TIMESTAMPTZ`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS provider_claim_verified_at TIMESTAMPTZ`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS post_pr_lock_owner VARCHAR(64)`);
+    await client.query(`ALTER TABLE opportunity_claims ADD COLUMN IF NOT EXISTS post_pr_lock_expires_at TIMESTAMPTZ`);
+
     // ══════════════════════════════════════════════════════════════════
     // SALES ENGINE SCHEMA (Isolated from Hunter — separate tables)
     // MVP: One genuine FSI Digital sale via real PayPal PAYMENT.CAPTURE.COMPLETED

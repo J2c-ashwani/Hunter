@@ -330,4 +330,75 @@ export class GitHubContributionClient {
       return { state: 'open', merged: false, mergedAt: null, commentsCount: 0, hasBotClaimAck: false };
     }
   }
+
+  /**
+   * Pushes a revision commit to an existing Pull Request branch on the contributor fork.
+   */
+  public static async pushRevisionCommit(
+    options: {
+      workspaceDir: string;
+      forkOwner: string;
+      forkRepo: string;
+      branchName: string;
+      commitMessage: string;
+      contributorName?: string;
+      contributorEmail?: string;
+    },
+    githubToken?: string
+  ): Promise<{ success: boolean; newHeadSha?: string; error?: string }> {
+    const token = githubToken || process.env.GITHUB_TOKEN;
+    if (!token) {
+      return { success: false, error: 'AUTH_REQUIRED: GITHUB_TOKEN is not configured.' };
+    }
+
+    const {
+      workspaceDir,
+      forkOwner,
+      forkRepo,
+      branchName,
+      commitMessage,
+      contributorName = process.env.GIT_AUTHOR_NAME || 'Ashwani Kumar',
+      contributorEmail = process.env.GIT_AUTHOR_EMAIL || 'join2campus@gmail.com',
+    } = options;
+
+    try {
+      // 1. Configure Git author identity
+      await SandboxManager.execute('git', ['config', 'user.name', contributorName], { cwd: workspaceDir });
+      await SandboxManager.execute('git', ['config', 'user.email', contributorEmail], { cwd: workspaceDir });
+
+      // 2. Stage all modified and new files
+      await SandboxManager.execute('git', ['add', '.'], { cwd: workspaceDir });
+
+      // 3. Commit revision
+      const commitRes = await SandboxManager.execute('git', ['commit', '-m', commitMessage], { cwd: workspaceDir });
+      if (commitRes.exitCode !== 0) {
+        return { success: false, error: `Git commit failed during revision: ${commitRes.stderr || commitRes.stdout}` };
+      }
+
+      // 4. Get new head commit SHA
+      const shaRes = await SandboxManager.execute('git', ['rev-parse', 'HEAD'], { cwd: workspaceDir });
+      const newHeadSha = shaRes.stdout.trim();
+
+      // 5. Push revision commit to fork branch
+      const forkPushUrl = `https://x-access-token:${token}@github.com/${forkOwner}/${forkRepo}.git`;
+      const pushRes = await SandboxManager.execute('git', ['push', forkPushUrl, branchName], {
+        cwd: workspaceDir,
+        timeoutMs: 60000,
+      });
+
+      if (pushRes.exitCode !== 0) {
+        return { success: false, error: `Failed to push revision commit to ${branchName}: ${pushRes.stderr || pushRes.stdout}` };
+      }
+
+      return {
+        success: true,
+        newHeadSha,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: `pushRevisionCommit error: ${err.message}`,
+      };
+    }
+  }
 }

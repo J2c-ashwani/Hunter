@@ -147,6 +147,21 @@ function createSqliteTestClient(): DbClient {
     "ALTER TABLE opportunities ADD COLUMN payment_condition TEXT",
     "ALTER TABLE opportunities ADD COLUMN authoritative_evidence_url TEXT",
     "ALTER TABLE opportunities ADD COLUMN payer_reputation_passes INTEGER DEFAULT 0",
+    "ALTER TABLE opportunity_claims ADD COLUMN revision_count INTEGER DEFAULT 0",
+    "ALTER TABLE opportunity_claims ADD COLUMN current_head_sha TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN last_processed_head_sha TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN last_ci_status TEXT DEFAULT 'UNKNOWN'",
+    "ALTER TABLE opportunity_claims ADD COLUMN last_ci_checked_at TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN last_processed_review_id TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN last_processed_comment_id TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN last_feedback_hash TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN provider_claim_status TEXT DEFAULT 'UNSUBMITTED'",
+    "ALTER TABLE opportunity_claims ADD COLUMN provider_claim_reference TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN provider_claim_url TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN provider_claim_submitted_at TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN provider_claim_verified_at TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN post_pr_lock_owner TEXT",
+    "ALTER TABLE opportunity_claims ADD COLUMN post_pr_lock_expires_at TEXT",
   ];
   for (const m of migrations) {
     try { sqlite.exec(m); } catch { /* duplicate column */ }

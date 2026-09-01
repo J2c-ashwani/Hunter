@@ -109,6 +109,21 @@ CREATE TABLE IF NOT EXISTS opportunity_claims (
   post_patch_failures_count INTEGER DEFAULT 0,
   diff_lines_changed INTEGER DEFAULT 0,
   diff_files_changed INTEGER DEFAULT 0,
+  revision_count INTEGER DEFAULT 0,
+  current_head_sha TEXT,
+  last_processed_head_sha TEXT,
+  last_ci_status TEXT DEFAULT 'UNKNOWN',
+  last_ci_checked_at TEXT,
+  last_processed_review_id TEXT,
+  last_processed_comment_id TEXT,
+  last_feedback_hash TEXT,
+  provider_claim_status TEXT DEFAULT 'UNSUBMITTED',
+  provider_claim_reference TEXT,
+  provider_claim_url TEXT,
+  provider_claim_submitted_at TEXT,
+  provider_claim_verified_at TEXT,
+  post_pr_lock_owner TEXT,
+  post_pr_lock_expires_at TEXT,
   FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE
 );
 

@@ -135,4 +135,106 @@ export class DiffSafetyAuditor {
       circuitBreakerReason,
     };
   }
+
+  /**
+   * Audits the CUMULATIVE git diff from the base upstream branch (e.g. origin/main)
+   * to the current workspace state (including uncommitted changes).
+   * Enforces that all accumulated revisions still obey MAX_LINES_CHANGED (250) and MAX_FILES_CHANGED (5).
+   */
+  public static async auditCumulativeDiff(
+    workspaceDir: string,
+    baseBranch = 'origin/main'
+  ): Promise<DiffAuditReport> {
+    // 1. Stage untracked files with intent-to-add so they appear in diff
+    await SandboxManager.execute('git', ['add', '-N', '.'], { cwd: workspaceDir });
+
+    // 2. Diff against base branch
+    let diffTarget = baseBranch;
+    // Verify baseBranch exists, fallback to HEAD~1 or origin/master if needed
+    const checkBase = await SandboxManager.execute('git', ['rev-parse', '--verify', baseBranch], { cwd: workspaceDir });
+    if (checkBase.exitCode !== 0) {
+      const checkMaster = await SandboxManager.execute('git', ['rev-parse', '--verify', 'origin/master'], { cwd: workspaceDir });
+      if (checkMaster.exitCode === 0) {
+        diffTarget = 'origin/master';
+      } else {
+        diffTarget = 'HEAD';
+      }
+    }
+
+    const diffResult = await SandboxManager.execute('git', ['diff', diffTarget], { cwd: workspaceDir });
+    const diffText = diffResult.stdout;
+
+    // 3. Name-only files changed compared to base
+    const nameOnlyResult = await SandboxManager.execute('git', ['diff', '--name-only', diffTarget], { cwd: workspaceDir });
+    const modifiedFiles = nameOnlyResult.stdout
+      .split('\n')
+      .map((f) => f.trim())
+      .filter(Boolean);
+
+    // 4. Count additions and deletions
+    let linesAdded = 0;
+    let linesDeleted = 0;
+    for (const line of diffText.split('\n')) {
+      if (line.startsWith('+') && !line.startsWith('+++')) {
+        linesAdded++;
+      } else if (line.startsWith('-') && !line.startsWith('---')) {
+        linesDeleted++;
+      }
+    }
+    const totalLinesChanged = linesAdded + linesDeleted;
+
+    // 5. Check forbidden paths
+    const matchedForbiddenFiles: string[] = [];
+    for (const file of modifiedFiles) {
+      for (const pattern of this.FORBIDDEN_FILE_PATTERNS) {
+        if (pattern.test(file)) {
+          matchedForbiddenFiles.push(file);
+          break;
+        }
+      }
+    }
+
+    // 6. Check sensitive pattern leakage in cumulative diff
+    const sensitiveMatches: string[] = [];
+    for (const pattern of this.SENSITIVE_TOKEN_PATTERNS) {
+      if (pattern.test(diffText)) {
+        sensitiveMatches.push(pattern.source);
+      }
+    }
+
+    // 7. Evaluate cumulative circuit breakers
+    let circuitBreakerTripped = false;
+    let circuitBreakerReason: string | undefined;
+
+    if (totalLinesChanged > this.MAX_LINES_CHANGED) {
+      circuitBreakerTripped = true;
+      circuitBreakerReason = `Cumulative PR diff exceeds line limit: ${totalLinesChanged} lines changed across all revisions (max allowed: ${this.MAX_LINES_CHANGED}).`;
+    } else if (modifiedFiles.length > this.MAX_FILES_CHANGED) {
+      circuitBreakerTripped = true;
+      circuitBreakerReason = `Cumulative PR diff exceeds file limit: ${modifiedFiles.length} files modified across all revisions (max allowed: ${this.MAX_FILES_CHANGED}).`;
+    } else if (matchedForbiddenFiles.length > 0) {
+      circuitBreakerTripped = true;
+      circuitBreakerReason = `Forbidden files modified in cumulative diff: [${matchedForbiddenFiles.join(', ')}].`;
+    } else if (sensitiveMatches.length > 0) {
+      circuitBreakerTripped = true;
+      circuitBreakerReason = `Potential secret leakage detected in cumulative diff: [${sensitiveMatches.join(', ')}].`;
+    } else if (totalLinesChanged === 0) {
+      circuitBreakerTripped = true;
+      circuitBreakerReason = 'Zero lines modified across cumulative PR.';
+    }
+
+    const passed = !circuitBreakerTripped;
+
+    return {
+      passed,
+      linesAdded,
+      linesDeleted,
+      totalLinesChanged,
+      filesModifiedCount: modifiedFiles.length,
+      filesModified: modifiedFiles,
+      sensitivePatternsMatched: sensitiveMatches,
+      circuitBreakerTripped,
+      circuitBreakerReason,
+    };
+  }
 }
