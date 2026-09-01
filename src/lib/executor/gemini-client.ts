@@ -193,15 +193,23 @@ export class GeminiClient {
         signal: controller.signal,
       });
 
-      // Dynamic 429 Rate Limit backoff retry (up to 5 attempts)
+      // Dynamic 429/503 backoff retry (up to 5 attempts for 429, 3 for 503)
       let rateLimitRetries = 0;
-      while (res.status === 429 && rateLimitRetries < 5) {
+      while ((res.status === 429 || res.status === 503) && rateLimitRetries < 5) {
         rateLimitRetries++;
-        const errText = await res.clone().text();
-        const retryMatch = errText.match(/retry in ([0-9.]+)s/i);
-        const waitSec = retryMatch ? Math.ceil(parseFloat(retryMatch[1])) + 8 : 65;
-        console.log(`[GeminiClient] Free tier rate limit (429). Waiting ${waitSec}s for window reset (attempt ${rateLimitRetries}/5)...`);
-        await new Promise((r) => setTimeout(r, waitSec * 1000));
+        if (res.status === 429) {
+          const errText = await res.clone().text();
+          const retryMatch = errText.match(/retry in ([0-9.]+)s/i);
+          const waitSec = retryMatch ? Math.ceil(parseFloat(retryMatch[1])) + 8 : 65;
+          console.log(`[GeminiClient] Free tier rate limit (429). Waiting ${waitSec}s for window reset (attempt ${rateLimitRetries}/5)...`);
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+        } else {
+          // 503: service overloaded — shorter backoff
+          const waitSec = 15 * rateLimitRetries;
+          console.log(`[GeminiClient] Service unavailable (503). Waiting ${waitSec}s (attempt ${rateLimitRetries}/3)...`);
+          if (rateLimitRetries > 3) break;
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+        }
         this.lastRequestTimestamp = Date.now();
         res = await fetch(url, {
           method: 'POST',

@@ -756,6 +756,10 @@ ${currentFilesSection}
         jsonStr = fenceMatch[1].trim();
       }
 
+      // Sanitize control characters inside JSON string values.
+      // Gemini often returns literal \n \t \r inside JSON strings which breaks JSON.parse().
+      jsonStr = this.sanitizeJsonControlChars(jsonStr);
+
       let parsed: any;
       try {
         parsed = JSON.parse(jsonStr);
@@ -803,6 +807,51 @@ ${currentFilesSection}
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Sanitize raw control characters (newlines, tabs, carriage returns) that appear
+   * inside JSON string literals. Gemini's responseMimeType=application/json often
+   * embeds literal \n \t \r inside string values, which is invalid JSON.
+   * Uses a simple state machine to track whether we are inside a quoted string.
+   */
+  private static sanitizeJsonControlChars(raw: string): string {
+    let result = '';
+    let inString = false;
+    let escaped = false;
+
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+
+      if (escaped) {
+        result += ch;
+        escaped = false;
+        continue;
+      }
+
+      if (ch === '\\' && inString) {
+        result += ch;
+        escaped = true;
+        continue;
+      }
+
+      if (ch === '"') {
+        inString = !inString;
+        result += ch;
+        continue;
+      }
+
+      if (inString) {
+        // Escape raw control characters inside string values
+        if (ch === '\n') { result += '\\n'; continue; }
+        if (ch === '\r') { result += '\\r'; continue; }
+        if (ch === '\t') { result += '\\t'; continue; }
+      }
+
+      result += ch;
+    }
+
+    return result;
   }
 
   /**
