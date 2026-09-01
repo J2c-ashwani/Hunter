@@ -413,9 +413,9 @@ ${fileSection}
   private static selectModel(
     attempt: number,
     bountyUsd: number
-  ): 'gemini-3.6-flash' {
-    // Always use gemini-3.6-flash to avoid 429 quota limits on pro preview model
-    return 'gemini-3.6-flash';
+  ): string {
+    // Default to high-throughput, quota-available gemini-3.5-flash-lite
+    return 'gemini-3.5-flash-lite';
   }
 
   /**

@@ -161,9 +161,9 @@ export class GeminiClient {
       }
     }
 
-    // Gemini API call
-    const activeGeminiModel = model.startsWith('gemini') ? model : 'gemini-3.6-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${activeGeminiModel}:generateContent?key=${geminiKey}`;
+    // Gemini API multi-model pool with automatic fallback
+    const primaryModel = model.startsWith('gemini') ? model : 'gemini-3.5-flash-lite';
+    const candidateModels = [...new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash'])];
 
     const body = JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
@@ -174,106 +174,96 @@ export class GeminiClient {
       },
     });
 
-    try {
-      // Free-tier pacing: ensure at least 4s between consecutive requests
-      const now = Date.now();
-      const elapsed = now - this.lastRequestTimestamp;
-      if (elapsed < this.MIN_REQUEST_INTERVAL_MS) {
-        await new Promise((r) => setTimeout(r, this.MIN_REQUEST_INTERVAL_MS - elapsed));
-      }
-      this.lastRequestTimestamp = Date.now();
+    let lastErrorText = '';
 
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+    for (const currentModel of candidateModels) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${currentModel}:generateContent?key=${geminiKey}`;
 
-      let res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        signal: controller.signal,
-      });
-
-      // Dynamic 429/503 backoff retry (up to 5 attempts for 429, 3 for 503)
-      let rateLimitRetries = 0;
-      while ((res.status === 429 || res.status === 503) && rateLimitRetries < 5) {
-        rateLimitRetries++;
-        if (res.status === 429) {
-          const errText = await res.clone().text();
-          const retryMatch = errText.match(/retry in ([0-9.]+)s/i);
-          const waitSec = retryMatch ? Math.ceil(parseFloat(retryMatch[1])) + 8 : 65;
-          console.log(`[GeminiClient] Free tier rate limit (429). Waiting ${waitSec}s for window reset (attempt ${rateLimitRetries}/5)...`);
-          await new Promise((r) => setTimeout(r, waitSec * 1000));
-        } else {
-          // 503: service overloaded — shorter backoff
-          const waitSec = 15 * rateLimitRetries;
-          console.log(`[GeminiClient] Service unavailable (503). Waiting ${waitSec}s (attempt ${rateLimitRetries}/3)...`);
-          if (rateLimitRetries > 3) break;
-          await new Promise((r) => setTimeout(r, waitSec * 1000));
+      try {
+        // Free-tier pacing: ensure at least 4s between consecutive requests
+        const now = Date.now();
+        const elapsed = now - this.lastRequestTimestamp;
+        if (elapsed < this.MIN_REQUEST_INTERVAL_MS) {
+          await new Promise((r) => setTimeout(r, this.MIN_REQUEST_INTERVAL_MS - elapsed));
         }
         this.lastRequestTimestamp = Date.now();
-        res = await fetch(url, {
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+        let res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body,
+          signal: controller.signal,
         });
-      }
 
-      clearTimeout(timer);
+        // Fast retry for 429 / 503 on current model before falling back
+        if ((res.status === 429 || res.status === 503)) {
+          const waitSec = res.status === 429 ? 10 : 5;
+          console.log(`[GeminiClient] Model ${currentModel} returned ${res.status}. Waiting ${waitSec}s...`);
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+          this.lastRequestTimestamp = Date.now();
+          res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          });
+        }
 
-      if (!res.ok) {
-        const errText = await res.text();
+        clearTimeout(timer);
+
+        if (!res.ok) {
+          lastErrorText = await res.text();
+          console.warn(`[GeminiClient] Model ${currentModel} failed with HTTP ${res.status}. Trying next candidate model...`);
+          continue; // Try next candidate model in pool
+        }
+
+        const data = await res.json();
+
+        // Extract text from response
+        const candidate = data.candidates?.[0];
+        const text = candidate?.content?.parts?.[0]?.text || '';
+
+        // Extract token usage
+        const usage = data.usageMetadata || {};
+        const promptTokens = usage.promptTokenCount || 0;
+        const completionTokens = usage.candidatesTokenCount || usage.totalTokenCount
+          ? (usage.totalTokenCount || 0) - promptTokens
+          : 0;
+
+        // Calculate cost
+        const inputCost = (promptTokens / 1_000_000) * (this.COST_PER_1M_INPUT[currentModel] || 0.10);
+        const outputCost = (completionTokens / 1_000_000) * (this.COST_PER_1M_OUTPUT[currentModel] || 0.40);
+        const estimatedCostUsd = Number((inputCost + outputCost).toFixed(6));
+
+        this.cumulativeCostUsd += estimatedCostUsd;
+
         return {
-          success: false,
-          text: '',
-          model,
-          promptTokens: 0,
-          completionTokens: 0,
-          estimatedCostUsd: 0,
-          error: `Gemini API error (${res.status}): ${errText.slice(0, 500)}`,
+          success: true,
+          text,
+          model: currentModel,
+          promptTokens,
+          completionTokens,
+          estimatedCostUsd,
           durationMs: Date.now() - startTime,
         };
+      } catch (err: any) {
+        lastErrorText = err.message;
+        console.warn(`[GeminiClient] Model ${currentModel} threw error: ${err.message}. Trying next model...`);
+        continue;
       }
-
-      const data = await res.json();
-
-      // Extract text from response
-      const candidate = data.candidates?.[0];
-      const text = candidate?.content?.parts?.[0]?.text || '';
-
-      // Extract token usage
-      const usage = data.usageMetadata || {};
-      const promptTokens = usage.promptTokenCount || 0;
-      const completionTokens = usage.candidatesTokenCount || usage.totalTokenCount
-        ? (usage.totalTokenCount || 0) - promptTokens
-        : 0;
-
-      // Calculate cost
-      const inputCost = (promptTokens / 1_000_000) * (this.COST_PER_1M_INPUT[model] || 0.15);
-      const outputCost = (completionTokens / 1_000_000) * (this.COST_PER_1M_OUTPUT[model] || 0.60);
-      const estimatedCostUsd = Number((inputCost + outputCost).toFixed(6));
-
-      this.cumulativeCostUsd += estimatedCostUsd;
-
-      return {
-        success: true,
-        text,
-        model,
-        promptTokens,
-        completionTokens,
-        estimatedCostUsd,
-        durationMs: Date.now() - startTime,
-      };
-    } catch (err: any) {
-      return {
-        success: false,
-        text: '',
-        model,
-        promptTokens: 0,
-        completionTokens: 0,
-        estimatedCostUsd: 0,
-        error: `Gemini API request failed: ${err.message}`,
-        durationMs: Date.now() - startTime,
-      };
     }
+
+    return {
+      success: false,
+      text: '',
+      model: primaryModel,
+      promptTokens: 0,
+      completionTokens: 0,
+      estimatedCostUsd: 0,
+      error: `All candidate Gemini models exhausted. Last error: ${lastErrorText.slice(0, 500)}`,
+      durationMs: Date.now() - startTime,
+    };
   }
 }
