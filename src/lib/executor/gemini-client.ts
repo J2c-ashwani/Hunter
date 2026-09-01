@@ -193,14 +193,14 @@ export class GeminiClient {
         signal: controller.signal,
       });
 
-      // Dynamic 429 Rate Limit backoff retry (up to 4 attempts)
+      // Dynamic 429 Rate Limit backoff retry (up to 5 attempts)
       let rateLimitRetries = 0;
-      while (res.status === 429 && rateLimitRetries < 4) {
+      while (res.status === 429 && rateLimitRetries < 5) {
         rateLimitRetries++;
         const errText = await res.clone().text();
         const retryMatch = errText.match(/retry in ([0-9.]+)s/i);
-        const waitSec = retryMatch ? Math.ceil(parseFloat(retryMatch[1])) + 3 : 30;
-        console.log(`[GeminiClient] Free tier rate limit (429). Waiting ${waitSec}s for window reset (attempt ${rateLimitRetries}/4)...`);
+        const waitSec = retryMatch ? Math.ceil(parseFloat(retryMatch[1])) + 8 : 65;
+        console.log(`[GeminiClient] Free tier rate limit (429). Waiting ${waitSec}s for window reset (attempt ${rateLimitRetries}/5)...`);
         await new Promise((r) => setTimeout(r, waitSec * 1000));
         this.lastRequestTimestamp = Date.now();
         res = await fetch(url, {
