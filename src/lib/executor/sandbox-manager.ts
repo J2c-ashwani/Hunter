@@ -76,11 +76,19 @@ export class SandboxManager {
    * Root scratch directory for ephemeral sandboxes.
    */
   public static getBaseScratchDir(): string {
-    const baseDir = path.join(process.cwd(), 'scratch', 'bounty-workspaces');
-    if (!fs.existsSync(baseDir)) {
-      fs.mkdirSync(baseDir, { recursive: true });
+    const defaultBase = process.env.SCRATCH_DIR || (process.env.VERCEL ? path.join('/tmp', 'bounty-workspaces') : path.join(process.cwd(), 'scratch', 'bounty-workspaces'));
+    try {
+      if (!fs.existsSync(defaultBase)) {
+        fs.mkdirSync(defaultBase, { recursive: true });
+      }
+      return defaultBase;
+    } catch {
+      const fallback = path.join('/tmp', 'bounty-workspaces');
+      if (!fs.existsSync(fallback)) {
+        fs.mkdirSync(fallback, { recursive: true });
+      }
+      return fallback;
     }
-    return baseDir;
   }
 
   /**
