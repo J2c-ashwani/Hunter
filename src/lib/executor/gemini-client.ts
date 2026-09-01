@@ -162,7 +162,7 @@ export class GeminiClient {
     }
 
     // Gemini API call
-    const activeGeminiModel = 'gemini-3.6-flash';
+    const activeGeminiModel = model.startsWith('gemini') ? model : 'gemini-3.6-flash';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${activeGeminiModel}:generateContent?key=${geminiKey}`;
 
     const body = JSON.stringify({

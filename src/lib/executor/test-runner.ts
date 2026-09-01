@@ -118,8 +118,8 @@ export class TestRunner {
       );
       regressionTestPassed = regResult.exitCode === 0;
     } else {
-      // If full suite had 0 failures and 0 regressions, mark regression test as passed
-      regressionTestPassed = newRegressions.length === 0 && postPatchResult.exitCode === 0;
+      // If zero new regressions were introduced compared to baseline, mark as passed
+      regressionTestPassed = newRegressions.length === 0;
     }
 
     const durationMs = Date.now() - startTime;
