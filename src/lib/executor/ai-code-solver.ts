@@ -723,19 +723,25 @@ ${currentFilesSection}
 
 ## Instructions
 1. Analyze the failure output.
-2. Return a CORRECTED JSON array of edits that fixes the issue WITHOUT causing the test/build failures.
-3. The "search" field must match an EXACT substring from the CURRENT file state shown above.
-4. Return valid JSON only.
+2. Return a CORRECTED JSON array of edits (using "edit" for existing files or "new_file" for new files).
+3. If modifying existing files, the "search" field must match an EXACT substring from the current file.
+4. Return valid JSON array only.
 
 ## Output Format
 \`\`\`json
 [
   {
     "type": "edit",
-    "filePath": "path/to/file",
+    "filePath": "path/to/existing_file.go",
     "search": "exact current code block",
     "replace": "corrected code",
     "description": "What this change does"
+  },
+  {
+    "type": "new_file",
+    "filePath": "path/to/new_file.go",
+    "content": "package ...",
+    "description": "Create new file"
   }
 ]
 \`\`\``;
