@@ -58,7 +58,7 @@ function createPgClient(): DbClient {
       await initPgSchema();
       await seedPgDatabase();
       schemaReady = true;
-      console.log('[Database] PostgreSQL schema initialized and seeded (research-only mode).');
+      console.log('[Database] PostgreSQL schema initialized and seeded (autonomous execution mode).');
     })();
     return schemaPromise;
   }

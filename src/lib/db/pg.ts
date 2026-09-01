@@ -611,15 +611,14 @@ export async function initPgSchema(): Promise<void> {
 }
 
 /**
- * Seed clean production data for research-only mode.
+ * Seed clean production data for autonomous execution mode.
  * Uses UPSERT (ON CONFLICT DO NOTHING) for idempotent re-runs.
- * Does NOT import synthetic/fake data from prior simulator runs.
  *
  * CRITICAL DEFAULTS:
- *   live_execution_enabled = FALSE (research mode)
- *   auto_execution_enabled = FALSE (no automatic claims)
- *   execution_emergency_stop = TRUE (halted until verified real source)
- *   All adapters marked RESEARCH_ONLY
+ *   live_execution_enabled = TRUE (live execution active)
+ *   auto_execution_enabled = TRUE (autonomous zero-touch claims)
+ *   execution_emergency_stop = FALSE (not halted)
+ *   dry_run_mode = FALSE (real PRs submitted)
  */
 export async function seedPgDatabase(): Promise<void> {
   const pool = getPgPool();
