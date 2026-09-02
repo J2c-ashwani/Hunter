@@ -76,7 +76,13 @@ export class SandboxManager {
    * Root scratch directory for ephemeral sandboxes.
    */
   public static getBaseScratchDir(): string {
-    const defaultBase = process.env.SCRATCH_DIR || (process.env.VERCEL ? path.join('/tmp', 'bounty-workspaces') : path.join(process.cwd(), 'scratch', 'bounty-workspaces'));
+    const isServerlessOrContainer = Boolean(
+      process.env.VERCEL ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.cwd().startsWith('/var/task') ||
+      process.cwd().startsWith('/tmp')
+    );
+    const defaultBase = process.env.SCRATCH_DIR || (isServerlessOrContainer ? path.join('/tmp', 'bounty-workspaces') : path.join(process.cwd(), 'scratch', 'bounty-workspaces'));
     try {
       if (!fs.existsSync(defaultBase)) {
         fs.mkdirSync(defaultBase, { recursive: true });

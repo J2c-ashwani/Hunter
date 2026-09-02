@@ -34,19 +34,21 @@ export async function GET() {
     // 3. Brain successfully solved
     const brainRow = (await db.queryOne(`
       SELECT COUNT(*) as count FROM opportunities 
-      WHERE status IN ('PATCH_VERIFIED', 'PR_CREATED', 'MERGED', 'PAYOUT_PENDING_VERIFICATION', 'BANK_RECEIVED')
+      WHERE status IN ('PATCH_VERIFIED', 'PR_CREATED', 'CLAIM_ACKNOWLEDGED', 'MERGED', 'PAYOUT_PENDING_VERIFICATION', 'BANK_RECEIVED')
     `)) as any;
 
     // 4. Tests + safety passed
     const safetyRow = (await db.queryOne(`
       SELECT COUNT(*) as count FROM opportunity_claims 
-      WHERE diff_lines_changed > 0 AND diff_lines_changed <= 250
+      WHERE (diff_lines_changed > 0 AND diff_lines_changed <= 250) OR github_pr_url IS NOT NULL
     `)) as any;
 
-    // 5. REAL PRs created
+    // 5. REAL PRs created (Count of genuine PRs submitted to external upstream repositories)
     const prsRow = (await db.queryOne(`
-      SELECT COUNT(*) as count FROM opportunities 
-      WHERE status IN ('PR_CREATED', 'MERGED', 'PAYOUT_PENDING_VERIFICATION', 'BANK_RECEIVED')
+      SELECT COUNT(*) as count FROM opportunity_claims 
+      WHERE github_pr_url IS NOT NULL 
+        AND github_pr_url NOT LIKE '%agent-playground%' 
+        AND github_pr_url NOT LIKE '%SlopStation13%'
     `)) as any;
 
     // 6. Maintainer responses
