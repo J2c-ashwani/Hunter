@@ -13,14 +13,17 @@ import {
   Users,
   Package,
   DollarSign,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Shield
 } from 'lucide-react';
 import { clsx } from 'clsx';
 
 const hunterNavigation = [
   { name: 'Live Dashboard', href: '/', icon: Activity },
   { name: 'Discovery Engine', href: '/discovery', icon: Search },
-  { name: 'Execution Rules', href: '/rules', icon: Target },
+  { name: 'Ready Queue', href: '/ready', icon: Target },
+  { name: 'Submitted PRs', href: '/claims', icon: Package },
+  { name: 'Execution Rules', href: '/rules', icon: Shield },
   { name: 'Payout History', href: '/payouts', icon: History },
   { name: 'System Settings', href: '/settings', icon: Settings },
 ];
