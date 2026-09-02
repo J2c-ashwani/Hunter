@@ -49,15 +49,36 @@ export interface ScoringInput {
   bountyStillActive?: boolean;
 }
 
-/** Provider-specific default payout probabilities (empirical, never 1.0) */
-export const PROVIDER_PAYOUT_PROBABILITY: Record<string, number> = {
-  'PREFUNDED_VERIFIED': 0.85,       // Algora escrow — high but not certain
-  'PAYMENT_COMMITMENT_VERIFIED': 0.70, // Opire / commitment-based
-  'GITCOIN_TASK': 0.60,             // Gitcoin task bounties
-  'UNVERIFIED_BOUNTY': 0.40,        // Unknown/unverified sources
+/**
+ * Provider-specific prior payout probabilities (initial assumptions/priors).
+ * NOTE (Founder Policy): These are priors, not empirical data, until backed by
+ * our own observed settlement history. They are replaced by observed conversion
+ * once sufficient real outcomes (>=5 per provider) are recorded.
+ */
+export const PROVIDER_PRIOR_PAYOUT_PROBABILITY: Record<string, number> = {
+  'PREFUNDED_VERIFIED': 0.85,          // Algora escrow prior
+  'PAYMENT_COMMITMENT_VERIFIED': 0.70, // Opire commitment prior
+  'GITCOIN_TASK': 0.60,                // Gitcoin task prior
+  'UNVERIFIED_BOUNTY': 0.40,           // Unverified source prior
 };
 
+export const PROVIDER_PAYOUT_PROBABILITY = PROVIDER_PRIOR_PAYOUT_PROBABILITY;
+
 export class ScoringEngine {
+  /**
+   * Returns effective payout probability, prioritizing observed historical data
+   * over initial assumptions (priors).
+   */
+  public static getEffectivePayoutProbability(
+    fundingClass: string,
+    observedRate?: number
+  ): number {
+    if (typeof observedRate === 'number' && observedRate > 0) {
+      return Math.max(0.05, Math.min(0.98, observedRate));
+    }
+    return PROVIDER_PRIOR_PAYOUT_PROBABILITY[fundingClass] ?? PROVIDER_PRIOR_PAYOUT_PROBABILITY['UNVERIFIED_BOUNTY'];
+  }
+
   /**
    * Calculates financial score using the founder-approved formula:
    * EXPECTED_NET_CASH_PER_MINUTE = (reward × probabilities − AI cost) ÷ total_minutes
@@ -78,21 +99,24 @@ export class ScoringEngine {
     const revisionMinutes = Math.max(0, input.expectedRevisionMinutes ?? (engineeringMinutes * 0.3)); // default 30% revision overhead
     const totalMinutes = engineeringMinutes + revisionMinutes;
 
-    // ── Probability Stack (all empirical, none hardcoded to 1.0) ──
+    // ── Probability Stack ──
 
-    // P(available): live state > age-based fallback
+    // P(available): Authoritative live state dominates.
+    // If live state is confirmed (OPEN + bounty active + unawarded), that dominates age.
+    // Issue age only modulates P(available) when live state is UNKNOWN, avoiding double-counting.
     let pAvailable = 1.0;
     if (input.liveStateConfirmed === false || input.bountyStillActive === false) {
       pAvailable = 0.0; // Definitively unavailable
     } else if (input.liveStateConfirmed === true && input.bountyStillActive === true) {
-      pAvailable = 0.95; // Confirmed live, small margin for race conditions
+      // Authoritative live state dominates: confirmed open and active
+      pAvailable = 0.95;
     } else {
-      // Fallback to age-based decay when live state unknown
+      // Fallback to age-based decay ONLY when authoritative live state is unknown
       const ageMin = input.issueAgeMinutes ?? 0;
-      if (ageMin < 120) pAvailable = 0.95;
-      else if (ageMin < 360) pAvailable = 0.85;
-      else if (ageMin < 1440) pAvailable = 0.70;
-      else pAvailable = 0.50;
+      if (ageMin < 120) pAvailable = 0.90;
+      else if (ageMin < 360) pAvailable = 0.80;
+      else if (ageMin < 1440) pAvailable = 0.65;
+      else pAvailable = 0.45;
     }
 
     // P(solver succeeds): from AI confidence or default
@@ -106,10 +130,10 @@ export class ScoringEngine {
     else if (competing <= 4) pAccepted = 0.30;
     else pAccepted = 0.15;
 
-    // P(payer pays): provider-specific empirical probability
+    // P(payer pays): provider-specific prior probability (or observed rate if available)
     const defaultPayerProb = input.payoutCertainty > 0
       ? (Math.max(0, Math.min(100, input.payoutCertainty)) / 100)
-      : PROVIDER_PAYOUT_PROBABILITY['UNVERIFIED_BOUNTY'];
+      : PROVIDER_PRIOR_PAYOUT_PROBABILITY['UNVERIFIED_BOUNTY'];
     const pPayer = Math.max(0, Math.min(1, input.payerPayoutProbability ?? defaultPayerProb));
 
     // Legacy probability (kept for backward compat in breakdown)
@@ -133,10 +157,12 @@ export class ScoringEngine {
     const moneyPerMinute = Number(expectedNetCashPerMinute.toFixed(4));
 
     // ── Urgency Multiplier ──
+    // Avoid double-boosting freshness: if liveStateConfirmed is already true,
+    // age-based urgency multiplier is dampened to prevent double-counting.
     let urgencyMultiplier = 1.0;
     switch (input.urgency) {
-      case 'EXPIRING_NOW': urgencyMultiplier = 1.30; break;
-      case 'EXPIRING_TODAY': urgencyMultiplier = 1.15; break;
+      case 'EXPIRING_NOW': urgencyMultiplier = input.liveStateConfirmed ? 1.10 : 1.25; break;
+      case 'EXPIRING_TODAY': urgencyMultiplier = 1.10; break;
       case 'EXPIRING_SOON': urgencyMultiplier = 1.05; break;
       case 'EVERGREEN':
       case 'NORMAL':

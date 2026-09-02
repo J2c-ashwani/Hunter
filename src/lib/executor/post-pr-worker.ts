@@ -21,6 +21,7 @@ import { DiffSafetyAuditor } from './diff-safety-auditor';
 import { GitHubContributionClient } from './github-contribution-client';
 import { ScoringEngine } from '../engine/scoring';
 import { SafeHttpClient } from '../engine/http-client';
+import { LifecycleTelemetryEngine } from '../engine/telemetry';
 
 export interface PostPRProcessResult {
   checkedCount: number;
@@ -126,6 +127,8 @@ export class PostPRWorker {
           `,
             [status.currentHeadSha || c.current_head_sha || c.commit_sha, c.claim_id]
           );
+
+          await LifecycleTelemetryEngine.recordPrMerged(c.opp_id);
           continue;
         }
 

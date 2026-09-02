@@ -85,8 +85,8 @@ describe('Revenue Maximization Scoring Engine', () => {
     });
   });
 
-  describe('2. Empirical Provider Payout Probabilities (Never 1.0)', () => {
-    it('defines empirical probabilities below 1.0 for all providers', () => {
+  describe('2. Provider Payout Prior Probabilities & Dynamic Learning', () => {
+    it('defines prior probabilities below 1.0 for all providers (not empirical until historical data exists)', () => {
       expect(PROVIDER_PAYOUT_PROBABILITY['PREFUNDED_VERIFIED']).toBe(0.85);
       expect(PROVIDER_PAYOUT_PROBABILITY['PAYMENT_COMMITMENT_VERIFIED']).toBe(0.70);
       expect(PROVIDER_PAYOUT_PROBABILITY['GITCOIN_TASK']).toBe(0.60);
@@ -97,6 +97,15 @@ describe('Revenue Maximization Scoring Engine', () => {
         expect(prob).toBeLessThan(1.0);
         expect(prob).toBeGreaterThan(0.0);
       }
+    });
+
+    it('replaces prior with observed conversion rate when historical outcomes exist', () => {
+      // Prior fallback when no observed data
+      expect(ScoringEngine.getEffectivePayoutProbability('PREFUNDED_VERIFIED')).toBe(0.85);
+
+      // Replaces with observed actual conversion rate
+      const observedRate = 0.92;
+      expect(ScoringEngine.getEffectivePayoutProbability('PREFUNDED_VERIFIED', observedRate)).toBe(0.92);
     });
 
     it('scores Algora escrow higher than identically-priced Opire commitment', () => {

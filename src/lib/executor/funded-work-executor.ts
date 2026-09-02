@@ -21,6 +21,7 @@ import { ProviderClaimClient } from './provider-claim-client';
 import { SafeHttpClient } from '../engine/http-client';
 import { HardPolicyEngine } from '../engine/policy';
 import { ScoringEngine } from '../engine/scoring';
+import { LifecycleTelemetryEngine } from '../engine/telemetry';
 import { Opportunity, PullRequestProof } from '@/types';
 
 export interface ExecutorRunOptions {
@@ -207,6 +208,12 @@ export class FundedWorkExecutor {
 
       // 9. Transition Status -> SOLVING
       await db.execute("UPDATE opportunities SET status = 'SOLVING', updated_at = ? WHERE id = ?", [now, opp.id]);
+      await LifecycleTelemetryEngine.recordSolverStart({
+        opportunityId: opp.id,
+        claimId: options.opportunityId,
+        provider: opp.source_domain || 'generic',
+        rewardAmount: Number(opp.reward_amount) || 0,
+      });
 
       // 10. Solve Issue — AI Code Solver (The Brain)
       // Legacy fallback: if testPatches are explicitly provided (backward compat tests), use them.
@@ -244,6 +251,12 @@ export class FundedWorkExecutor {
           Number(opp.reward_amount) || 0
         );
         if (!solveResult.success) {
+          await LifecycleTelemetryEngine.recordSolverComplete({
+            opportunityId: opp.id,
+            succeeded: false,
+            aiCostUsd: solveResult.totalCostUsd || 0,
+            autonomousMinutes: Number(((Date.now() - startTime) / 60000).toFixed(2)),
+          });
           await db.execute("UPDATE opportunities SET status = 'EXECUTION_FAILED', status_reason = ?, updated_at = ? WHERE id = ?", [
             `AI solver failed after ${solveResult.attemptsUsed} attempts (cost: $${solveResult.totalCostUsd.toFixed(4)}): ${solveResult.error}`,
             now,
@@ -258,6 +271,12 @@ export class FundedWorkExecutor {
         }
         appliedPatches = solveResult.patches;
         regressionTestFromSolver = solveResult.regressionTest;
+        await LifecycleTelemetryEngine.recordSolverComplete({
+          opportunityId: opp.id,
+          succeeded: true,
+          aiCostUsd: solveResult.totalCostUsd || 0,
+          autonomousMinutes: Number(((Date.now() - startTime) / 60000).toFixed(2)),
+        });
       }
 
       // 11. Author Regression Test (from AI solver or explicit option)
@@ -401,6 +420,11 @@ export class FundedWorkExecutor {
         WHERE id = ?
       `, [prResult.proof.githubPrUrl, `PR-#${prResult.proof.githubPrNumber}`, now, opp.id]);
 
+      await LifecycleTelemetryEngine.recordPrCreated({
+        opportunityId: opp.id,
+        githubPrUrl: prResult.proof.githubPrUrl,
+      });
+
       // Store in opportunity_claims
       await db.execute(`
         INSERT INTO opportunity_claims (
@@ -476,19 +500,23 @@ export class FundedWorkExecutor {
   }
 
   /**
-   * Portfolio Risk Cap: Determines max concurrent executions based on historical conversion data.
-   * Scales 1→2→3 as merge/payment conversion rates justify the exposure.
+   * Concurrency scales on real economic success (BANK_RECEIVED), not merges alone:
+   *   0 BANK_RECEIVED → 1 slot
+   *   1-2 BANK_RECEIVED → 2 slots
+   *   3+ BANK_RECEIVED with acceptable conversion → 3 slots
+   * Cap: Total open-PR exposure capped at 8.
    *
    * @returns Maximum allowed concurrent execution slots.
    */
   public static async getMaxConcurrentSlots(): Promise<number> {
     try {
       const db = getDb();
-      // Count total merged PRs (proven conversion)
-      const merged = await db.queryOne(
-        `SELECT COUNT(*) as count FROM opportunity_claims WHERE execution_status = 'MERGED'`
+      // Founder Directive: Concurrency scales ONLY from verified BANK_RECEIVED payouts,
+      // because a merge without payment does not validate economics.
+      const bankReceipts = await db.queryOne(
+        `SELECT COUNT(*) as count FROM financial_ledger WHERE bucket = 'RECEIVED_CONFIRMED'`
       ) as any;
-      const mergedCount = Number(merged?.count || 0);
+      const bankPayoutCount = Number(bankReceipts?.count || 0);
 
       // Count total open submitted PRs (current exposure)
       const openPrs = await db.queryOne(
@@ -496,12 +524,12 @@ export class FundedWorkExecutor {
       ) as any;
       const openPrCount = Number(openPrs?.count || 0);
 
-      // Cap total open-PR exposure at 8 regardless of conversion history
+      // Cap total open-PR exposure at 8 regardless of historical payouts
       if (openPrCount >= 8) return 0;
 
-      // Scale: 0 merges = 1 slot, 1-2 merges = 2 slots, 3+ merges = 3 slots
-      if (mergedCount >= 3) return Math.min(3, 8 - openPrCount);
-      if (mergedCount >= 1) return Math.min(2, 8 - openPrCount);
+      // Scale: 0 paid = 1 slot, 1-2 paid = 2 slots, 3+ paid = 3 slots
+      if (bankPayoutCount >= 3) return Math.min(3, 8 - openPrCount);
+      if (bankPayoutCount >= 1) return Math.min(2, 8 - openPrCount);
       return 1;
     } catch {
       return 1; // Default to 1 concurrent slot on error

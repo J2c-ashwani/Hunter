@@ -73,7 +73,7 @@ export function FirstDollarScoreboard({ data, loading }: Props) {
       {/* Revenue Maximization Metrics Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-slate-950/90 border border-slate-800">
         <div className="flex items-center justify-between px-3 py-1.5 border-r border-slate-800/80">
-          <span className="text-xs text-slate-400 font-mono">Expected Pipeline Value (Discounted):</span>
+          <span className="text-xs text-slate-400 font-mono">Risk-Adjusted Pipeline Estimate — Not Revenue:</span>
           <span className="text-sm font-mono font-bold text-amber-400">
             ${(sb.expectedPipelineValueUsd || 0).toFixed(2)} USD
           </span>

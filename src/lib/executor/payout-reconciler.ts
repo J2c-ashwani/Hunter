@@ -10,6 +10,7 @@
 
 import { getDb } from '../db';
 import { LedgerEngine } from '../engine/ledger';
+import { LifecycleTelemetryEngine } from '../engine/telemetry';
 import { PayoutMethodType } from '@/types';
 
 export class PayoutReconciler {
@@ -92,6 +93,11 @@ export class PayoutReconciler {
         purposeCode: c.payout_purpose_code || 'P0802',
         externalReference: c.external_reference || verifiedExternalTxId,
         notes: `Realized cash settlement confirmed on ${c.payout_method} [Tx: ${verifiedExternalTxId}]`,
+      });
+
+      await LifecycleTelemetryEngine.recordCashReceived({
+        opportunityId: c.opportunity_id,
+        cashReceivedUsd: c.reward_amount,
       });
 
       reconciledCount++;
