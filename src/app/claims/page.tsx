@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, XCircle, Clock, ShieldCheck, FileCheck, RefreshCw } from 'lucide-react';
+import { CheckCircle2, GitPullRequest, ExternalLink, RefreshCw, Clock } from 'lucide-react';
 
 export default function ClaimsHistoryPage() {
   const [claims, setClaims] = useState<any[]>([]);
@@ -10,14 +10,9 @@ export default function ClaimsHistoryPage() {
   const fetchClaims = async () => {
     setIsLoading(true);
     try {
-      const res = await fetch('/api/opportunities');
+      const res = await fetch('/api/claims');
       const data = await res.json();
-      // Collect claims across all opportunities or from direct DB
-      const opps = data.opportunities || [];
-      const claimedOpps = opps.filter(
-        (o: any) => o.status === 'COMPLETED' || o.status === 'PAYOUT_PENDING' || o.status === 'PAYOUT_CONFIRMED'
-      );
-      setClaims(claimedOpps);
+      setClaims(data.claims || []);
     } catch (err) {
       console.error('Error loading claims:', err);
     } finally {
@@ -27,6 +22,8 @@ export default function ClaimsHistoryPage() {
 
   useEffect(() => {
     fetchClaims();
+    const interval = setInterval(fetchClaims, 10000);
+    return () => clearInterval(interval);
   }, []);
 
   return (
@@ -35,10 +32,10 @@ export default function ClaimsHistoryPage() {
         <div>
           <h1 className="text-xl font-bold text-slate-100 flex items-center gap-2">
             <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-            <span>Opportunity Claims & Execution Ledger</span>
+            <span>Opportunity Claims & Live Pull Requests</span>
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Audit history of all executed claims with idempotency signatures, response evidence, and receipt codes.
+            Audit history of all executed bounties with live Pull Request links, commit SHAs, and escrow statuses.
           </p>
         </div>
 
@@ -59,11 +56,11 @@ export default function ClaimsHistoryPage() {
             <thead className="bg-slate-950/80 border-b border-slate-800 text-slate-400 text-[11px] uppercase tracking-wider">
               <tr>
                 <th className="p-4">Opportunity</th>
-                <th className="p-4">Category</th>
+                <th className="p-4">Pull Request</th>
                 <th className="p-4">Reward</th>
                 <th className="p-4">Status</th>
-                <th className="p-4">Payout Rail</th>
-                <th className="p-4">Last Verified</th>
+                <th className="p-4">Commit SHA</th>
+                <th className="p-4">Submitted At</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-slate-300">
@@ -79,18 +76,41 @@ export default function ClaimsHistoryPage() {
                     <td className="p-4 font-sans font-medium text-slate-100 max-w-xs truncate">
                       {c.title}
                     </td>
-                    <td className="p-4 text-slate-400 text-[11px]">{c.category}</td>
+                    <td className="p-4">
+                      {c.github_pr_url ? (
+                        <a
+                          href={c.github_pr_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-purple-950/60 text-purple-300 hover:text-purple-100 hover:bg-purple-900/80 border border-purple-800/60 transition"
+                        >
+                          <GitPullRequest className="w-3.5 h-3.5" />
+                          <span>PR #{c.github_pr_number || 'View'}</span>
+                          <ExternalLink className="w-3 h-3 ml-0.5 opacity-70" />
+                        </a>
+                      ) : (
+                        <span className="text-slate-500 italic">No PR Link</span>
+                      )}
+                    </td>
                     <td className="p-4 font-bold text-emerald-400">
-                      ${(Number(c.rewardAmount) || 0).toFixed(2)} {c.rewardCurrency}
+                      ${Number(c.reward_amount || 0).toFixed(2)} USD
                     </td>
                     <td className="p-4">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950/70 text-emerald-300 border border-emerald-800/60">
-                        {c.status}
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                        c.execution_status === 'SUBMITTED' || c.execution_status === 'SUCCESS'
+                          ? 'bg-emerald-950/70 text-emerald-300 border-emerald-800/60'
+                          : c.execution_status === 'FAILED'
+                          ? 'bg-rose-950/70 text-rose-300 border-rose-800/60'
+                          : 'bg-amber-950/70 text-amber-300 border-amber-800/60'
+                      }`}>
+                        {c.execution_status}
                       </span>
                     </td>
-                    <td className="p-4 text-slate-300">{c.payoutMethod}</td>
+                    <td className="p-4 text-slate-400 text-[11px] font-mono">
+                      {c.commit_sha ? c.commit_sha.slice(0, 7) : '—'}
+                    </td>
                     <td className="p-4 text-slate-500 text-[10px]">
-                      {new Date(c.lastVerifiedAt).toLocaleString()}
+                      {c.executed_at ? new Date(c.executed_at).toLocaleString() : '—'}
                     </td>
                   </tr>
                 ))

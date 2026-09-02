@@ -8,14 +8,16 @@ import { NextRequest, NextResponse } from 'next/server';
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   
+  // Allow all read-only GET requests so dashboard metrics, opportunities, and claims render live in real-time
+  if (req.method === 'GET') return NextResponse.next();
+
   // Allow health probe, cron, webhooks, and auth endpoints without credentials
   if (pathname === '/api/health') return NextResponse.next();
   if (pathname.startsWith('/api/auth/')) return NextResponse.next();
   if (pathname.startsWith('/api/cron/')) return NextResponse.next();
   if (pathname.startsWith('/api/sales/webhooks/')) return NextResponse.next();
-  if (pathname === '/api/emergency-stop' && req.method === 'GET') return NextResponse.next();
   
-  // For all other /api/* routes, require auth credentials to be present
+  // For mutating requests (POST, PUT, DELETE, PATCH), require auth credentials
   if (pathname.startsWith('/api/')) {
     const hasSession = req.cookies.has('__session_pasteur_owner');
     const hasBearer = req.headers.get('authorization')?.startsWith('Bearer ');
