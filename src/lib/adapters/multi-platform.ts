@@ -44,15 +44,18 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
     const candidates: SourceCandidate[] = [];
     const seenUrls = new Set<string>();
 
-    // Execute all 4 platforms concurrently for sub-3-second scan
+    // Execute active platforms concurrently for sub-3-second scan
+    // POLAR DISABLED per Founder Directive: Polar's current public positioning is
+    // primarily billing/payments infrastructure, not a live general bounty marketplace.
     await Promise.allSettled([
       this.searchGitHubBountyLabels(candidates, seenUrls),
-      this.searchPolarFundedIssues(candidates, seenUrls),
+      // this.searchPolarFundedIssues(candidates, seenUrls),  // DISABLED — Founder directive
       this.searchOpireBounties(candidates, seenUrls),
       this.scanExtendedAlgoraOrgs(candidates, seenUrls),
+      this.searchGitcoinTaskBounties(candidates, seenUrls),
     ]);
 
-    console.log(`[MultiPlatformBountyAdapter] Discovered ${candidates.length} candidates across all platforms`);
+    console.log(`[MultiPlatformBountyAdapter] Discovered ${candidates.length} candidates across active platforms (GitHub, Opire, Algora, Gitcoin)`);
     return candidates;
   }
 
@@ -120,6 +123,10 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               (issue.body || '').slice(0, 500)
             );
 
+            const issueAgeMinutes = issue.created_at
+              ? Math.max(0, Math.round((Date.now() - new Date(issue.created_at).getTime()) / 60000))
+              : undefined;
+
             candidates.push({
               rawTitle: `[${isEscrowBacked ? 'Escrow-Funded' : 'Funded Issue'}] ${issue.title || 'Untitled'} ($${bountyAmount} USD)`,
               sourceUrl: issueUrl,
@@ -150,6 +157,8 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               isAuthorizedFundedProgram: true,
               programScopeVerified: true,
               automationAllowed: true, // Real bounty label on real repo = go
+              issueAgeMinutes,
+              payerPayoutProbability: isEscrowBacked ? 0.85 : 0.70,
             });
           }
         }
@@ -308,7 +317,8 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               officialSubmissionEndpoint: issueUrl,
               isAuthorizedFundedProgram: true,
               programScopeVerified: true,
-              automationAllowed: true, // CEO: Opire bounty = funded authorization
+              automationAllowed: true, // Opire bounty = commitment-verified authorization
+              payerPayoutProbability: 0.70, // Founder Directive: Opire reward creator initiates payment after review; empirical P(pay) < 1.0
             });
           }
         }
@@ -396,11 +406,131 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
                 officialSubmissionEndpoint: issueUrl,
                 isAuthorizedFundedProgram: true,
                 programScopeVerified: true,
-                automationAllowed: true, // CEO: Algora org board = funded authorization
+                automationAllowed: true, // Algora org board = funded authorization
+                payerPayoutProbability: 0.85, // Algora escrow empirical payout probability
               });
             }
           } catch (err) {
             console.warn(`[MultiPlatformBountyAdapter] Algora/${org} scan notice:`, (err as Error).message);
+          }
+        })
+      );
+    }
+
+    /**
+     * Strategy 5: Gitcoin Task-Specific Bounty Scanner
+     * Founder Directive: ONLY ingest opportunities with a specific task, specific deliverable,
+     * specific reward, specific payer, and machine-verifiable status.
+     * HARD FILTER: Strictly exclude general grants, crowdfunding, matching pools, and quadratic funding.
+     */
+    private async searchGitcoinTaskBounties(
+      candidates: SourceCandidate[],
+      seenUrls: Set<string>
+    ): Promise<void> {
+      const queries = [
+        'is:issue is:open "gitcoin.co/issue" in:body -org:SecureBananaLabs',
+        'is:issue is:open "gitcoin" "bounty" in:title -org:SecureBananaLabs',
+      ];
+
+      const grantExclusions = [
+        'quadratic',
+        'grant round',
+        'matching pool',
+        'crowdfunding',
+        'grants round',
+        'donation',
+        'governance vote',
+        'community pool',
+      ];
+
+      await Promise.allSettled(
+        queries.map(async (q) => {
+          try {
+            const url = `https://api.github.com/search/issues?q=${encodeURIComponent(q)}&per_page=10&sort=created&order=desc`;
+            const response = await SafeHttpClient.safeFetch(url, {
+              timeoutMs: 3500,
+              headers: this.getGitHubHeaders(),
+            });
+
+            if (!response.ok || !response.text) return;
+            const data = JSON.parse(response.text);
+            const items = data.items || [];
+
+            for (const issue of items) {
+              const issueUrl = issue.html_url || '';
+              if (!issueUrl || seenUrls.has(issueUrl)) continue;
+
+              const repoUrl = issue.repository_url || '';
+              const repoParts = repoUrl.split('/').slice(-2);
+              const repoFullName = repoParts.join('/');
+              if (HardPolicyEngine.isHoneypotOrFixture(repoFullName) || HardPolicyEngine.isHoneypotOrFixture(issueUrl)) continue;
+
+              const body = issue.body || '';
+              const title = issue.title || '';
+              const lowerText = `${title} ${body}`.toLowerCase();
+
+              // HARD FILTER: Exclude any grant / crowdfunding rounds
+              const isGrant = grantExclusions.some((term) => lowerText.includes(term));
+              if (isGrant) continue;
+
+              // Must have specific deliverable (not vague discussion)
+              if (body.trim().length < 50) continue;
+
+              const labels = (issue.labels || []).map((l: any) => l.name || '');
+              const bountyAmount = this.extractBountyAmount(labels, body, title);
+              if (bountyAmount <= 0) continue;
+
+              seenUrls.add(issueUrl);
+
+              const issueAgeMinutes = issue.created_at
+                ? Math.max(0, Math.round((Date.now() - new Date(issue.created_at).getTime()) / 60000))
+                : undefined;
+
+              const cleanTitle = HardPolicyEngine.sanitizeExternalContent(title);
+              const cleanBody = HardPolicyEngine.sanitizeExternalContent(body.slice(0, 500));
+
+              candidates.push({
+                rawTitle: `[Gitcoin Task] ${cleanTitle} ($${bountyAmount} USD)`,
+                sourceUrl: issueUrl,
+                sourceDomain: 'gitcoin.co',
+                sourceType: 'Gitcoin Task-Specific Bounty',
+                category: 'BOUNTY_SECURITY',
+                rawText: `
+                  Platform: Gitcoin Task Bounty
+                  Repository: ${repoFullName}
+                  Issue: #${issue.number}
+                  Bounty Amount: $${bountyAmount} USD
+                  Labels: ${labels.join(', ')}
+                  Description: ${cleanBody}
+                  Task Specific: true
+                  Grant Excluded: true
+                `,
+                claimedRewardAmount: bountyAmount,
+                rewardCurrency: 'USD',
+                estimatedTimeSeconds: 3600,
+                requiresCash: false,
+                cashAmountRequired: 0,
+                requiresPurchase: false,
+                requiresNegotiation: false,
+                payoutMethod: 'CRYPTO_USDC',
+                deadline: null,
+                fundingClass: 'PAYMENT_COMMITMENT_VERIFIED',
+                providerBountyId: `gitcoin-${issue.number}`,
+                providerStatus: 'OPEN',
+                sponsorIdentity: repoParts[0] || 'Gitcoin Funder',
+                paymentCondition: 'PR_MERGE_ACCEPTANCE',
+                authoritativeEvidenceUrl: issueUrl,
+                payerReputationPasses: true,
+                officialSubmissionEndpoint: issueUrl,
+                isAuthorizedFundedProgram: true,
+                programScopeVerified: true,
+                automationAllowed: true,
+                issueAgeMinutes,
+                payerPayoutProbability: 0.60, // Empirical Gitcoin task payout probability per founder spec
+              });
+            }
+          } catch (err) {
+            console.warn('[MultiPlatformBountyAdapter] Gitcoin search error:', (err as Error).message);
           }
         })
       );

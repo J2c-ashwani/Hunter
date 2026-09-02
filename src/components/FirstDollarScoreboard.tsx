@@ -31,6 +31,9 @@ export function FirstDollarScoreboard({ data, loading }: Props) {
     payoutsConfirmedUsd: 0,
     bankReceivedUsd: 0,
     realizedCashUsd: 0,
+    prToMergeConversionRate: 0,
+    expectedPipelineValueUsd: 0,
+    realCashPerAutonomousHour: 0,
   };
 
   return (
@@ -40,10 +43,10 @@ export function FirstDollarScoreboard({ data, loading }: Props) {
         <div>
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 tracking-wider uppercase">
-              CEO Scoreboard
+              Revenue Maximization
             </span>
             <span className="text-xs font-mono text-slate-400">
-              Zero-Trust First-Dollar Pipeline
+              Zero-Trust Cash Capture Engine
             </span>
           </div>
           <h2 className="text-xl font-extrabold text-slate-100 mt-1">
@@ -64,6 +67,28 @@ export function FirstDollarScoreboard({ data, loading }: Props) {
               ${sb.realizedCashUsd.toFixed(2)} USD
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Revenue Maximization Metrics Bar */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-slate-950/90 border border-slate-800">
+        <div className="flex items-center justify-between px-3 py-1.5 border-r border-slate-800/80">
+          <span className="text-xs text-slate-400 font-mono">Expected Pipeline Value (Discounted):</span>
+          <span className="text-sm font-mono font-bold text-amber-400">
+            ${(sb.expectedPipelineValueUsd || 0).toFixed(2)} USD
+          </span>
+        </div>
+        <div className="flex items-center justify-between px-3 py-1.5 border-r border-slate-800/80">
+          <span className="text-xs text-slate-400 font-mono">PR → Merge Conversion Rate:</span>
+          <span className="text-sm font-mono font-bold text-cyan-400">
+            {(sb.prToMergeConversionRate || 0).toFixed(1)}%
+          </span>
+        </div>
+        <div className="flex items-center justify-between px-3 py-1.5">
+          <span className="text-xs text-slate-400 font-mono">Real Cash / Autonomous Hour:</span>
+          <span className="text-sm font-mono font-bold text-emerald-400">
+            ${(sb.realCashPerAutonomousHour || 0).toFixed(2)}/hr
+          </span>
         </div>
       </div>
 

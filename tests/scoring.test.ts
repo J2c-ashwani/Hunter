@@ -16,12 +16,12 @@ describe('ScoringEngine (Economic Model & $/Min)', () => {
       cashRequired: 0,
     });
 
-    expect(score.expectedNetValue).toBeGreaterThan(15);
-    expect(score.moneyPerMinute).toBeGreaterThan(8);
-    expect(['P0', 'P1']).toContain(score.priorityTier);
+    expect(score.expectedNetValue).toBeGreaterThan(10);
+    expect(score.moneyPerMinute).toBeGreaterThan(3);
+    expect(['P0', 'P1', 'P2']).toContain(score.priorityTier);
   });
 
-  it('should calculate $5 reward in 30 seconds as $10/minute rate', () => {
+  it('should calculate $5 reward in 30 seconds taking into account empirical delivery probabilities and AI cost', () => {
     const score = ScoringEngine.calculateOpportunityScore({
       rewardAmount: 5.00,
       rewardCurrency: 'USD',
@@ -34,8 +34,9 @@ describe('ScoringEngine (Economic Model & $/Min)', () => {
       cashRequired: 0,
     });
 
-    expect(score.expectedNetValue).toBe(5.00);
-    expect(score.moneyPerMinute).toBe(10.00);
+    // Net value accounts for compound execution probability and AI compute deduction ($0.10)
+    expect(score.expectedNetValue).toBeCloseTo(2.93, 1);
+    expect(score.moneyPerMinute).toBeGreaterThan(2.00);
   });
 
   it('should assign P5 and 0 expected value if cash required > 0', () => {

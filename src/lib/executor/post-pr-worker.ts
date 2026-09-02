@@ -19,6 +19,8 @@ import { SandboxManager } from './sandbox-manager';
 import { RepositoryAnalyzer } from './repository-analyzer';
 import { DiffSafetyAuditor } from './diff-safety-auditor';
 import { GitHubContributionClient } from './github-contribution-client';
+import { ScoringEngine } from '../engine/scoring';
+import { SafeHttpClient } from '../engine/http-client';
 
 export interface PostPRProcessResult {
   checkedCount: number;
@@ -41,7 +43,8 @@ export class PostPRWorker {
       SELECT oc.id as claim_id, oc.opportunity_id, oc.github_pr_url, oc.github_pr_number,
              oc.commit_sha, oc.current_head_sha, oc.revision_count, oc.last_feedback_hash,
              oc.provider_claim_status, oc.execution_mode,
-             o.id as opp_id, o.title, o.description, o.reward_amount, o.source_url, o.source_domain
+             o.id as opp_id, o.title, o.description, o.reward_amount, o.source_url, o.source_domain,
+             o.funding_class
       FROM opportunity_claims oc
       JOIN opportunities o ON oc.opportunity_id = o.id
       WHERE oc.execution_status = 'SUBMITTED'
@@ -59,7 +62,28 @@ export class PostPRWorker {
 
     const now = new Date().toISOString();
 
-    for (const c of claims) {
+    // ── P0: Rank open PRs by conversion score ──────────────────────
+    // reward × P(merge) × P(pay) ÷ estimated_minutes_to_completion
+    // Near-finished $100 PRs outrank new $150 tasks.
+    const rankedClaims = claims.map((c: any) => {
+      const revisionsDone = c.revision_count || 0;
+      // Estimate minutes to completion: fewer remaining revisions = closer to done
+      const estMinutesToCompletion = Math.max(5, (3 - revisionsDone) * 15);
+      // P(merge) increases with each successful revision cycle
+      const pMerge = Math.min(0.95, 0.5 + (revisionsDone * 0.15));
+      // Provider payout probability
+      const pPay = (c.funding_class === 'PREFUNDED_VERIFIED') ? 0.85 :
+                   (c.funding_class === 'PAYMENT_COMMITMENT_VERIFIED') ? 0.70 : 0.50;
+      const conversionScore = ScoringEngine.calculateConversionScore({
+        rewardAmount: Number(c.reward_amount) || 0,
+        pMerge,
+        pPayer: pPay,
+        estimatedMinutesToCompletion: estMinutesToCompletion,
+      });
+      return { ...c, conversionScore };
+    }).sort((a: any, b: any) => b.conversionScore - a.conversionScore);
+
+    for (const c of rankedClaims) {
       result.checkedCount++;
       const match = (c.github_pr_url || '').match(/github\.com\/([^/]+)\/([^/]+)\/pull\/([0-9]+)/);
       if (!match) continue;
@@ -72,6 +96,7 @@ export class PostPRWorker {
       // 1. Acquire Distributed Processing Lock
       const lockAcquired = await this.acquireLock(c.claim_id);
       if (!lockAcquired) continue;
+
 
       try {
         // 2. Query Factual State from MaintainerMonitor
@@ -124,6 +149,36 @@ export class PostPRWorker {
                 reconciliation_status = 'CLOSED_UNAWARDED'
             WHERE id = ?
           `,
+            [c.claim_id]
+          );
+          continue;
+        }
+
+        // 3b. Competing PR Detection: Check if another PR was merged for the same issue
+        const competingMerged = await this.checkCompetingPrMerged(owner, repo, issueNumber, pullNumber);
+        if (competingMerged) {
+          result.closedCount++;
+          await db.execute(
+            `UPDATE opportunities SET status = 'REJECTED', status_reason = ?, updated_at = ? WHERE id = ?`,
+            [`Competing PR merged for issue #${issueNumber}. Our PR #${pullNumber} is no longer viable.`, now, c.opp_id]
+          );
+          await db.execute(
+            `UPDATE opportunity_claims SET execution_status = 'REJECTED', reconciliation_status = 'CLOSED_COMPETING_PR', error_message = ? WHERE id = ?`,
+            [`Another contributor's PR was merged for issue #${issueNumber} before ours.`, c.claim_id]
+          );
+          continue;
+        }
+
+        // 3c. Bounty Withdrawal Detection: Check if the issue is still open and bounty labels are still present
+        const bountyWithdrawn = await this.checkBountyWithdrawn(owner, repo, issueNumber);
+        if (bountyWithdrawn) {
+          result.closedCount++;
+          await db.execute(
+            `UPDATE opportunities SET status = 'EXPIRED', status_reason = 'Bounty withdrawn or issue closed upstream.', updated_at = ? WHERE id = ?`,
+            [now, c.opp_id]
+          );
+          await db.execute(
+            `UPDATE opportunity_claims SET execution_status = 'REJECTED', reconciliation_status = 'BOUNTY_WITHDRAWN', error_message = 'Bounty was withdrawn or issue was closed after PR submission.' WHERE id = ?`,
             [c.claim_id]
           );
           continue;
@@ -452,6 +507,71 @@ export class PostPRWorker {
       );
     } catch {
       // Safe ignore
+    }
+  }
+
+  /**
+   * Checks if another PR was merged that closes the same issue.
+   * Returns true if a competing PR was merged (our PR is no longer viable).
+   */
+  private static async checkCompetingPrMerged(
+    owner: string, repo: string, issueNumber: number, ourPrNumber: number
+  ): Promise<boolean> {
+    try {
+      const url = `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}/timeline`;
+      const res = await SafeHttpClient.safeFetch(url, {
+        headers: {
+          'User-Agent': 'ResilientPasteur-PostPR/2.0',
+          Accept: 'application/vnd.github+json',
+          ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
+        },
+        timeoutMs: 5000,
+      });
+
+      if (!res.ok || !res.text) return false;
+      const events = JSON.parse(res.text);
+
+      for (const event of events) {
+        // Look for cross-reference events where another PR was merged
+        if (event.event === 'cross-referenced' && event.source?.issue?.pull_request) {
+          const pr = event.source.issue;
+          if (pr.number !== ourPrNumber && pr.pull_request?.merged_at) {
+            return true; // Another PR was merged for this issue
+          }
+        }
+      }
+      return false;
+    } catch {
+      return false; // Fail open — don't abandon our PR on API errors
+    }
+  }
+
+  /**
+   * Checks if the bounty/issue has been withdrawn (issue closed or bounty labels removed).
+   */
+  private static async checkBountyWithdrawn(
+    owner: string, repo: string, issueNumber: number
+  ): Promise<boolean> {
+    try {
+      const url = `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}`;
+      const res = await SafeHttpClient.safeFetch(url, {
+        headers: {
+          'User-Agent': 'ResilientPasteur-PostPR/2.0',
+          Accept: 'application/vnd.github+json',
+          ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
+        },
+        timeoutMs: 5000,
+      });
+
+      if (!res.ok || !res.text) return false;
+      const issue = JSON.parse(res.text);
+
+      // Issue closed = bounty no longer available
+      if (issue.state !== 'open') return true;
+
+      return false;
+    } catch {
+      return false; // Fail open
     }
   }
 }

@@ -20,6 +20,7 @@ import { GitHubContributionClient } from './github-contribution-client';
 import { ProviderClaimClient } from './provider-claim-client';
 import { SafeHttpClient } from '../engine/http-client';
 import { HardPolicyEngine } from '../engine/policy';
+import { ScoringEngine } from '../engine/scoring';
 import { Opportunity, PullRequestProof } from '@/types';
 
 export interface ExecutorRunOptions {
@@ -143,6 +144,41 @@ export class FundedWorkExecutor {
             success: false,
             stageReached: 'FRESHNESS_CHECK',
             error: `Pre-execution check failed: Upstream issue #${issueNumber} is ${issueData.state}.`,
+            durationMs: Date.now() - startTime,
+          };
+        }
+
+        // 4.5 DYNAMIC NO-GO ECONOMICS GATE
+        // Evaluate full economic picture before committing compute resources.
+        // A $1,000 task with 5 weak competitors may still be worthwhile.
+        const competingPrCount = await this.countCompetingPRs(owner, repo, issueNumber);
+        const issueAgeMinutes = issueData.created_at
+          ? Math.max(0, (Date.now() - new Date(issueData.created_at).getTime()) / 60000)
+          : undefined;
+
+        const noGoCheck = ScoringEngine.isNoGoEconomics({
+          rewardAmount: opp.reward_amount,
+          rewardCurrency: opp.reward_currency || 'USD',
+          estimatedTimeSeconds: opp.estimated_time_seconds || 3600,
+          legitimacyScore: opp.legitimacy_score || 70,
+          eligibilityScore: opp.eligibility_score || 80,
+          payoutCertainty: opp.payout_certainty || 70,
+          riskScore: opp.risk_score || 20,
+          urgency: 'NORMAL',
+          cashRequired: 0,
+          issueAgeMinutes,
+          competingPrCount,
+          payerPayoutProbability: fundingClass === 'PREFUNDED_VERIFIED' ? 0.85 :
+                                  fundingClass === 'PAYMENT_COMMITMENT_VERIFIED' ? 0.70 : 0.40,
+          liveStateConfirmed: true,
+          bountyStillActive: true,
+        });
+
+        if (noGoCheck.reject) {
+          return {
+            success: false,
+            stageReached: 'NOGO_ECONOMICS',
+            error: noGoCheck.reason,
             durationMs: Date.now() - startTime,
           };
         }
@@ -411,6 +447,64 @@ export class FundedWorkExecutor {
       if (workspaceDir) {
         SandboxManager.cleanupWorkspace(workspaceDir);
       }
+    }
+  }
+
+  /**
+   * Counts open competing PRs for the same issue.
+   */
+  private static async countCompetingPRs(owner: string, repo: string, issueNumber: number): Promise<number> {
+    try {
+      const url = `https://api.github.com/search/issues?q=type:pr+state:open+repo:${owner}/${repo}+linked:${issueNumber}&per_page=5`;
+      const res = await SafeHttpClient.safeFetch(url, {
+        headers: {
+          'User-Agent': 'ResilientPasteur-FundedWorkExecutor/2.0',
+          Accept: 'application/vnd.github+json',
+          ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
+        },
+        timeoutMs: 5000,
+      });
+
+      if (res.ok && res.text) {
+        const data = JSON.parse(res.text);
+        return data.total_count || 0;
+      }
+      return 0;
+    } catch {
+      return 0; // Fail open — don't block execution on API errors
+    }
+  }
+
+  /**
+   * Portfolio Risk Cap: Determines max concurrent executions based on historical conversion data.
+   * Scales 1→2→3 as merge/payment conversion rates justify the exposure.
+   *
+   * @returns Maximum allowed concurrent execution slots.
+   */
+  public static async getMaxConcurrentSlots(): Promise<number> {
+    try {
+      const db = getDb();
+      // Count total merged PRs (proven conversion)
+      const merged = await db.queryOne(
+        `SELECT COUNT(*) as count FROM opportunity_claims WHERE execution_status = 'MERGED'`
+      ) as any;
+      const mergedCount = Number(merged?.count || 0);
+
+      // Count total open submitted PRs (current exposure)
+      const openPrs = await db.queryOne(
+        `SELECT COUNT(*) as count FROM opportunity_claims WHERE execution_status = 'SUBMITTED' AND github_pr_url IS NOT NULL`
+      ) as any;
+      const openPrCount = Number(openPrs?.count || 0);
+
+      // Cap total open-PR exposure at 8 regardless of conversion history
+      if (openPrCount >= 8) return 0;
+
+      // Scale: 0 merges = 1 slot, 1-2 merges = 2 slots, 3+ merges = 3 slots
+      if (mergedCount >= 3) return Math.min(3, 8 - openPrCount);
+      if (mergedCount >= 1) return Math.min(2, 8 - openPrCount);
+      return 1;
+    } catch {
+      return 1; // Default to 1 concurrent slot on error
     }
   }
 }

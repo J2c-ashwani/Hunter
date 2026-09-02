@@ -35,6 +35,11 @@ export interface SourceCandidate {
   isAuthorizedFundedProgram?: boolean;
   programScopeVerified?: boolean;
   automationAllowed?: boolean;
+
+  // Revenue Maximization Fields
+  issueAgeMinutes?: number;
+  competingPrCount?: number;
+  payerPayoutProbability?: number;
 }
 
 export interface ClaimExecutionResult {

@@ -64,23 +64,50 @@ async function executeDaemonCycle() {
       console.log(`[Daemon]    Recovered ${recovery.recoveredClaimsCount} stranded claims.`);
     }
 
-    // Phase 1: DISCOVERY — runs even when execution emergency stop is active
-    if (researchEnabled) {
-      console.log('[Daemon] 1. Ingesting & Verifying live source candidates against 10 gates...');
-      const discovery = await discoveryWorker.runDiscoveryCycle();
-      console.log(`[Daemon] -> Discovered: ${discovery.discoveredCount} | Verified Legitimate: ${discovery.verifiedCount} | Scams Blocked: ${discovery.scamsRejectedCount}`);
-    } else {
-      console.log('[Daemon] 1. Research disabled. Skipping discovery.');
+    // ── P0: CONVERT EXISTING PRs FIRST ─────────────────────────────
+    // Fastest path to cash: converting already-submitted PRs into merges/payouts
+    // BEFORE spending time/compute on new discovery.
+    console.log('[Daemon] 1. [P0] Monitoring submitted PRs, CI checks, maintainer feedback...');
+    const postPrResult = await PostPRWorker.processOpenClaims();
+    if (postPrResult.revisionsPushed > 0) {
+      console.log(`[Daemon] -> Revisions Pushed to GitHub: ${postPrResult.revisionsPushed}`);
+    }
+    if (postPrResult.claimsSubmitted > 0) {
+      console.log(`[Daemon] -> Provider Claims Submitted: ${postPrResult.claimsSubmitted}`);
+    }
+    if (postPrResult.mergedCount > 0) {
+      console.log(`[Daemon] -> PRs Merged Upstream: ${postPrResult.mergedCount} (advanced to MERGED status)`);
     }
 
-    // Phase 2: EXECUTION — blocked by execution emergency stop
+    // ── P0: PAYOUT RECONCILIATION ──────────────────────────────────
+    console.log('[Daemon] 2. [P0] Reconciling payment rails...');
+    const payoutSettlement = await PayoutReconciler.reconcilePayouts();
+    if (payoutSettlement.reconciledCount > 0) {
+      console.log(`[Daemon] -> Realized Bank Cash Captured: +$${payoutSettlement.totalBankReceivedUsd.toFixed(2)} USD (BANK_RECEIVED)`);
+    }
+
+    const payouts = await payoutWorker.runReconciliationCycle();
+    if (payouts.reconciledCount > 0) {
+      console.log(`[Daemon] -> Verified Cleared Payouts: ${payouts.reconciledCount} (+$${payouts.totalClearedUsd} USD)`);
+    }
+
+    // Phase 2: EXECUTION EMERGENCY STOP — check before discovery & execution
     if (executionHalted) {
-      console.warn('[EXECUTION EMERGENCY STOP ACTIVE] Discovery completed. Execution and payout halted.');
+      console.warn('[EXECUTION EMERGENCY STOP ACTIVE] PR monitoring completed. Discovery and execution halted.');
       return;
     }
 
-    // 2. AUTONOMOUS-FIRST EXECUTION (Zero-Touch)
-    console.log('[Daemon] 2. Auto-executing permitted READY opportunities...');
+    // ── P1/P2: DISCOVERY — find new opportunities ──────────────────
+    if (researchEnabled) {
+      console.log('[Daemon] 3. [P1] Ingesting & Verifying live source candidates against 10 gates...');
+      const discovery = await discoveryWorker.runDiscoveryCycle();
+      console.log(`[Daemon] -> Discovered: ${discovery.discoveredCount} | Verified Legitimate: ${discovery.verifiedCount} | Scams Blocked: ${discovery.scamsRejectedCount}`);
+    } else {
+      console.log('[Daemon] 3. Research disabled. Skipping discovery.');
+    }
+
+    // ── P2: AUTONOMOUS EXECUTION — execute by Expected Cash/Min rank ──
+    console.log('[Daemon] 4. [P2] Auto-executing permitted READY opportunities...');
     if (settings?.auto_execution_enabled) {
       const readyOpps = await db.query(`
         SELECT id, title, reward_amount, payout_method, payout_purpose_code, priority_tier
@@ -104,30 +131,7 @@ async function executeDaemonCycle() {
         }
       }
     } else {
-      console.log('[Daemon] 2. Auto-execution disabled in settings. Skipping execution.');
-    }
-
-    // 3. POST-PR LIFECYCLE & RECONCILIATION
-    console.log('[Daemon] 3. Monitoring submitted PRs, CI checks, maintainer feedback & payment rails...');
-    const postPrResult = await PostPRWorker.processOpenClaims();
-    if (postPrResult.revisionsPushed > 0) {
-      console.log(`[Daemon] -> Revisions Pushed to GitHub: ${postPrResult.revisionsPushed}`);
-    }
-    if (postPrResult.claimsSubmitted > 0) {
-      console.log(`[Daemon] -> Provider Claims Submitted: ${postPrResult.claimsSubmitted}`);
-    }
-    if (postPrResult.mergedCount > 0) {
-      console.log(`[Daemon] -> PRs Merged Upstream: ${postPrResult.mergedCount} (advanced to MERGED status)`);
-    }
-
-    const payoutSettlement = await PayoutReconciler.reconcilePayouts();
-    if (payoutSettlement.reconciledCount > 0) {
-      console.log(`[Daemon] -> Realized Bank Cash Captured: +$${payoutSettlement.totalBankReceivedUsd.toFixed(2)} USD (BANK_RECEIVED)`);
-    }
-
-    const payouts = await payoutWorker.runReconciliationCycle();
-    if (payouts.reconciledCount > 0) {
-      console.log(`[Daemon] -> Verified Cleared Payouts: ${payouts.reconciledCount} (+$${payouts.totalClearedUsd} USD)`);
+      console.log('[Daemon] 4. Auto-execution disabled in settings. Skipping execution.');
     }
 
     // 4. PRINT LIVE SYSTEM METRICS

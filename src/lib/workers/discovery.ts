@@ -224,8 +224,22 @@ export class DiscoveryWorker {
             eligibleCount += 1;
           }
 
-          // 4. Scoring Engine
-          const urgency: UrgencyLevel = candidate.deadline ? 'EXPIRING_SOON' : 'NORMAL';
+          // 4. Scoring Engine & Fresh Bounty Sniper Fast Lane
+          // Fast Lane: <2h age, 0 competing PRs, >=$25 reward, <=45m effort -> immediate EXPIRING_NOW priority
+          const isFreshSniperCandidate =
+            candidate.issueAgeMinutes !== undefined &&
+            candidate.issueAgeMinutes < 120 &&
+            (candidate.competingPrCount ?? 0) === 0 &&
+            candidate.claimedRewardAmount >= 25 &&
+            candidate.estimatedTimeSeconds <= 2700;
+
+          let urgency: UrgencyLevel = 'NORMAL';
+          if (isFreshSniperCandidate) {
+            urgency = 'EXPIRING_NOW';
+          } else if (candidate.deadline) {
+            urgency = 'EXPIRING_SOON';
+          }
+
           const score = ScoringEngine.calculateOpportunityScore({
             rewardAmount: candidate.claimedRewardAmount,
             rewardCurrency: candidate.rewardCurrency,
@@ -236,6 +250,9 @@ export class DiscoveryWorker {
             riskScore: verification.riskScore,
             urgency,
             cashRequired: 0,
+            issueAgeMinutes: candidate.issueAgeMinutes,
+            competingPrCount: candidate.competingPrCount,
+            payerPayoutProbability: candidate.payerPayoutProbability,
           });
 
           // Determine Opportunity State
