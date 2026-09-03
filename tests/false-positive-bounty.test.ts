@@ -126,6 +126,49 @@ describe('False Positive Bounty Detection (Founder Regression Suite)', () => {
       );
       expect(amount).toBe(25);
     });
+
+    it('Algora verification parses structured row with phx-value-id as providerBountyId', async () => {
+      const { SafeHttpClient } = await import('../src/lib/engine/http-client');
+      const sampleRowHtml = `
+        <table>
+          <tbody>
+            <tr>
+              <td>
+                <div class="cursor-pointer font-mono text-2xl">
+                  <div class="font-extrabold text-emerald-300">$50</div>
+                </div>
+                <a href="https://github.com/tscircuit/jlcsearch/issues/999">jlcsearch#999</a>
+              </td>
+              <td>
+                <div phx-click="toggle-claims" phx-value-id="HxNA2NKPtestID123">
+                  <div>1 claims</div>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+      vi.spyOn(SafeHttpClient, 'safeFetch').mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: sampleRowHtml,
+        headers: {},
+      });
+
+      const result = await AuthoritativeBountyVerifier.verify(
+        'https://github.com/tscircuit/jlcsearch/issues/999',
+        'algora.io',
+        50
+      );
+
+      expect(result.verified).toBe(true);
+      expect(result.record).not.toBeNull();
+      expect(result.record!.providerBountyId).toBe('HxNA2NKPtestID123');
+      expect(result.record!.exactRepo).toBe('tscircuit/jlcsearch');
+      expect(result.record!.exactIssueNumber).toBe(999);
+      expect(result.record!.amount).toBe(50);
+      expect(result.record!.status).toBe('ACTIVE');
+    });
   });
 
   describe('5. MIN_EXECUTABLE_BOUNTY enforcement', () => {

@@ -205,56 +205,56 @@ export class AuthoritativeBountyVerifier {
       if (!issueNumPattern.test(html)) return null;
     }
 
-    // Issue found on the board. Now extract the amount from the CLOSEST bounty record.
-    // We look for the issue URL/number and then find the nearest dollar amount.
+    // Issue found on the board.
+    // Founder correction #1: Must be a structured provider record tied to:
+    // provider_bounty_id + exact repo + exact issue + amount + currency + status
     const issueIdx = html.indexOf(issueUrl);
     const searchIdx = issueIdx !== -1 ? issueIdx : html.search(new RegExp(`#${issueNumber}`));
     if (searchIdx === -1) return null;
 
-    // Extract amount from a tight context window around the issue reference.
-    // Use a structured approach: find the enclosing HTML element (row/card).
-    const contextStart = Math.max(0, searchIdx - 300);
-    const contextEnd = Math.min(html.length, searchIdx + 300);
-    const context = html.slice(contextStart, contextEnd);
+    // Locate the exact enclosing table row (Phoenix LiveView <tr>...</tr>)
+    const rowStart = html.lastIndexOf('<tr', searchIdx);
+    const rowEnd = html.indexOf('</tr>', searchIdx);
+    const rowHtml = (rowStart !== -1 && rowEnd !== -1 && rowEnd > searchIdx)
+      ? html.slice(rowStart, rowEnd + 5)
+      : html.slice(Math.max(0, searchIdx - 400), Math.min(html.length, searchIdx + 400));
 
-    // Look for dollar amounts in this context
-    const amountMatches = Array.from(context.matchAll(/\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)/g));
-    if (amountMatches.length === 0) return null;
+    // 1. Extract Provider Bounty ID from Phoenix LiveView (phx-value-id="...")
+    const idMatch = rowHtml.match(/phx-value-id="([a-zA-Z0-9_-]+)"/);
+    const providerBountyId = idMatch ? idMatch[1] : null;
 
-    // Parse all found amounts and pick the one closest to the issue reference
-    const amounts = amountMatches.map(m => ({
-      value: parseFloat(m[1].replace(/,/g, '')),
-      position: m.index || 0,
-    }));
+    // 2. Extract authoritative amount from the structured emerald/mono container or dollar pattern in this exact row
+    const amountMatch = rowHtml.match(/(?:text-emerald-300|font-extrabold)[^>]*>\s*\$([0-9]+(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)/i)
+      || rowHtml.match(/\$([0-9]+(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)/);
+    if (!amountMatch) return null;
 
-    // Find the amount closest to the issue URL position within the context
-    const issuePositionInContext = searchIdx - contextStart;
-    amounts.sort((a, b) => Math.abs(a.position - issuePositionInContext) - Math.abs(b.position - issuePositionInContext));
-    const authoritativeAmount = amounts[0].value;
+    const authoritativeAmount = parseFloat(amountMatch[1].replace(/,/g, ''));
 
-    // Check for awarded/claimed/withdrawn status markers near the issue
-    const statusContext = context.toLowerCase();
+    // 3. Status determination from row context
+    const statusContext = rowHtml.toLowerCase();
     let bountyStatus: 'ACTIVE' | 'AWARDED' | 'WITHDRAWN' = 'ACTIVE';
     if (statusContext.includes('awarded') || statusContext.includes('rewarded') || statusContext.includes('completed')) {
       bountyStatus = 'AWARDED';
     }
-    if (statusContext.includes('withdrawn') || statusContext.includes('cancelled') || statusContext.includes('removed')) {
+    if (statusContext.includes('withdrawn') || statusContext.includes('cancelled') || statusContext.includes('deleted')) {
       bountyStatus = 'WITHDRAWN';
     }
+
+    const record: ProviderBountyRecord = {
+      providerBountyId,
+      providerName: 'algora',
+      exactRepo: `${owner}/${repo}`,
+      exactIssueNumber: issueNumber,
+      amount: authoritativeAmount,
+      currency: 'USD',
+      status: bountyStatus,
+      verificationLevel: 'PROVIDER_PAGE_VERIFIED',
+    };
 
     if (bountyStatus !== 'ACTIVE') {
       return {
         verified: false,
-        record: {
-          providerBountyId: null,
-          providerName: 'algora',
-          exactRepo: `${owner}/${repo}`,
-          exactIssueNumber: issueNumber,
-          amount: authoritativeAmount,
-          currency: 'USD',
-          status: bountyStatus,
-          verificationLevel: 'PROVIDER_PAGE_VERIFIED',
-        },
+        record,
         authoritativeAmount,
         currency: 'USD',
         fundingClass: 'PREFUNDED_VERIFIED',
@@ -266,18 +266,8 @@ export class AuthoritativeBountyVerifier {
       };
     }
 
-    // Bounty is ACTIVE on the provider board with a verified amount
+    // Bounty is ACTIVE on the provider board with a verified structured record
     const amountMismatch = authoritativeAmount !== regexAmount;
-    const record: ProviderBountyRecord = {
-      providerBountyId: null, // Algora doesn't expose a bounty ID in HTML — upgrade to API when available
-      providerName: 'algora',
-      exactRepo: `${owner}/${repo}`,
-      exactIssueNumber: issueNumber,
-      amount: authoritativeAmount,
-      currency: 'USD',
-      status: 'ACTIVE',
-      verificationLevel: 'PROVIDER_PAGE_VERIFIED',
-    };
 
     return {
       verified: true,
