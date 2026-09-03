@@ -22,6 +22,7 @@ import { SafeHttpClient } from '../engine/http-client';
 import { HardPolicyEngine } from '../engine/policy';
 import { ScoringEngine } from '../engine/scoring';
 import { LifecycleTelemetryEngine } from '../engine/telemetry';
+import { PreSolveGate } from '../engine/pre-solve-gate';
 import { Opportunity, PullRequestProof } from '@/types';
 
 export interface ExecutorRunOptions {
@@ -183,6 +184,65 @@ export class FundedWorkExecutor {
             durationMs: Date.now() - startTime,
           };
         }
+      }
+
+      // ──────────────────────────────────────────────────────────────────
+      // 4.6 PRE-SOLVE SUBMISSION VIABILITY GATE
+      // FOUNDER IMMUTABLE INVARIANT:
+      //   NO VERIFIED MONEY + NO VERIFIED WAY TO RECEIVE IT = ZERO AI SPEND
+      // 
+      // Re-verifies ALL volatile conditions because a bounty can disappear
+      // between discovery and execution.
+      // ──────────────────────────────────────────────────────────────────
+      const preSolveResult = await PreSolveGate.evaluate({
+        id: opp.id,
+        source_url: opp.source_url,
+        source_domain: opp.source_domain,
+        reward_amount: opp.reward_amount,
+        reward_currency: opp.reward_currency || 'USD',
+        payout_method: opp.payout_method,
+        estimated_time_seconds: opp.estimated_time_seconds || 3600,
+        legitimacy_score: opp.legitimacy_score || 70,
+        eligibility_score: opp.eligibility_score || 80,
+        payout_certainty: opp.payout_certainty || 70,
+        risk_score: opp.risk_score || 20,
+        funding_class: fundingClass,
+        description: opp.description || opp.status_reason || '',
+      });
+
+      if (!preSolveResult.spendAI) {
+        const blockerSummary = preSolveResult.blockers.join('; ');
+        
+        // Determine the appropriate rejection status
+        let rejectionStatus = 'RESEARCH_DISCOVERED';
+        if (!preSolveResult.checklist.realBountyActive) {
+          rejectionStatus = preSolveResult.bountyResult?.rejectionCategory || 'FALSE_POSITIVE_BOUNTY';
+        } else if (!preSolveResult.checklist.payoutRailReady) {
+          rejectionStatus = 'PAYOUT_RAIL_UNAVAILABLE';
+        }
+        
+        await db.execute(
+          "UPDATE opportunities SET status = ?, status_reason = ?, reward_amount = ?, updated_at = ? WHERE id = ?",
+          [rejectionStatus, `Pre-solve gate rejected: ${blockerSummary}`,
+           preSolveResult.authoritativeAmount || opp.reward_amount, now, opp.id]
+        );
+        
+        console.log(`[PRE-SOLVE GATE] BLOCKED ${opp.id}: ${blockerSummary}`);
+        return {
+          success: false,
+          stageReached: 'PRE_SOLVE_GATE',
+          error: `Pre-solve gate: ${blockerSummary}`,
+          durationMs: Date.now() - startTime,
+        };
+      }
+
+      // Update reward_amount to authoritative if it differs from regex-parsed amount
+      if (preSolveResult.authoritativeAmount > 0 && preSolveResult.authoritativeAmount !== opp.reward_amount) {
+        console.log(`[PRE-SOLVE GATE] Amount corrected: $${opp.reward_amount} → $${preSolveResult.authoritativeAmount} (authoritative)`);
+        await db.execute(
+          "UPDATE opportunities SET reward_amount = ?, reward_currency = ?, updated_at = ? WHERE id = ?",
+          [preSolveResult.authoritativeAmount, preSolveResult.authoritativeCurrency, now, opp.id]
+        );
       }
 
       // 5. Create Zero-Credential Ephemeral Workspace

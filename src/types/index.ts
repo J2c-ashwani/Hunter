@@ -40,7 +40,12 @@ export type OpportunityStatus =
   | 'HUMAN_REQUIRED'
   | 'EXPIRED'
   | 'EXECUTION_FAILED'
-  | 'PAYOUT_FAILED';
+  | 'PAYOUT_FAILED'
+  | 'FALSE_POSITIVE_BOUNTY'      // Regex captured non-bounty text (e.g. "$20M" → "$20")
+  | 'REJECTED_PROVIDER_REWARD'   // Provider explicitly rejected reward creation
+  | 'STALE_ALREADY_SOLVED'       // Task was already solved by another contributor
+  | 'AMOUNT_MISMATCH'            // Authoritative amount differs significantly from regex-parsed amount
+  | 'PAYOUT_RAIL_UNAVAILABLE';   // No configured receiving account for this payment rail
 
 export type OpportunityCategory =
   | 'SETTLEMENT_UNCLAIMED'
@@ -69,6 +74,8 @@ export type PayoutMethodType =
   | 'BANK_TRANSFER'
   | 'ACH'
   | 'WIRE'
+  | 'STRIPE_CONNECT'
+  | 'CRYPTO'             // Generic crypto — asset + network stored separately
   | 'PLATFORM_BALANCE'
   | 'GIFT_CARD'
   | 'OTHER';
@@ -113,7 +120,27 @@ export interface OpportunityEvidence {
 export type FundingClass =
   | 'PREFUNDED_VERIFIED'          // Class A: Authoritative provider evidence proves money is already funded/reserved/charged
   | 'PAYMENT_COMMITMENT_VERIFIED' // Class B: Real provider bounty + identifiable sponsor + valid payment mechanism + payout terms, but funds not proven prefunded
-  | 'UNVERIFIED_BOUNTY';         // Class C: GitHub label/comment/text only. No authoritative provider-side financial evidence
+  | 'UNVERIFIED_BOUNTY'           // Class C: GitHub label/comment/text only. No authoritative provider-side financial evidence
+  | 'FALSE_POSITIVE';             // Class X: Confirmed not a real bounty
+
+/**
+ * Verification Level — HOW the bounty was verified.
+ * Orthogonal to FundingClass (which describes WHAT was verified).
+ * An API can verify either an escrowed bounty or merely a payment commitment.
+ */
+export type VerificationLevel =
+  | 'PROVIDER_API_VERIFIED'       // Structured provider API confirmed bounty record
+  | 'PROVIDER_PAGE_VERIFIED'      // Provider web page contained structured bounty data
+  | 'UNVERIFIED';                 // Regex/heuristic only — not authoritative
+
+/**
+ * Claim execution statuses including voided states for reclassified phantom claims.
+ * Preserves history while marking claims as non-payable.
+ */
+export type ClaimVoidReason =
+  | 'VOIDED_FALSE_POSITIVE'       // Claimed bounty was never real
+  | 'VOIDED_REJECTED_REWARD'      // Provider explicitly rejected the reward
+  | 'VOIDED_STALE_TASK';          // Task was already solved
 
 export interface Opportunity {
   id: string;

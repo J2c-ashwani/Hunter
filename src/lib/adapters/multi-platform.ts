@@ -103,7 +103,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
             seenUrls.add(issueUrl);
 
             const labels = (issue.labels || []).map((l: any) => l.name || '');
-            const bountyAmount = this.extractBountyAmount(labels, issue.body || '', issue.title || '');
+            const bountyAmount = this.extractProvisionalBountyAmount(labels, issue.body || '', issue.title || '');
 
             // Only forward if a real dollar amount is detected
             if (bountyAmount <= 0) continue;
@@ -152,13 +152,13 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               payoutMethod: 'STRIPE_CONNECT',
               deadline: null,
               officialSubmissionEndpoint: issueUrl,
-              fundingClass: isEscrowBacked ? 'PREFUNDED_VERIFIED' : 'PAYMENT_COMMITMENT_VERIFIED',
+              fundingClass: 'UNVERIFIED_BOUNTY',
               payerReputationPasses: true,
-              isAuthorizedFundedProgram: true,
+              isAuthorizedFundedProgram: false,
               programScopeVerified: true,
               automationAllowed: true, // Real bounty label on real repo = go
               issueAgeMinutes,
-              payerPayoutProbability: isEscrowBacked ? 0.85 : 0.70,
+              payerPayoutProbability: 0.40,
             });
           }
         }
@@ -231,7 +231,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               requiresNegotiation: false,
               payoutMethod: 'STRIPE_CONNECT',
               deadline: null,
-              fundingClass: 'PREFUNDED_VERIFIED',
+              fundingClass: 'UNVERIFIED_BOUNTY',
               providerBountyId: issue.id || issueUrl,
               providerStatus: issue.state || 'open',
               sponsorIdentity: issue.repository?.organization?.name || 'Polar Backers',
@@ -239,7 +239,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               authoritativeEvidenceUrl: issueUrl,
               payerReputationPasses: true,
               officialSubmissionEndpoint: issueUrl,
-              isAuthorizedFundedProgram: true,
+              isAuthorizedFundedProgram: false,
               programScopeVerified: true,
               automationAllowed: true, // CEO: Polar.sh pledge = funded authorization
             });
@@ -307,7 +307,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               requiresNegotiation: false,
               payoutMethod: 'STRIPE_CONNECT',
               deadline: null,
-              fundingClass: 'PAYMENT_COMMITMENT_VERIFIED',
+              fundingClass: 'UNVERIFIED_BOUNTY',
               providerBountyId: bounty.id || issueUrl,
               providerStatus: bounty.status || 'open',
               sponsorIdentity: bounty.creator?.username || 'Opire Sponsor',
@@ -315,7 +315,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               authoritativeEvidenceUrl: bounty.link || issueUrl,
               payerReputationPasses: true,
               officialSubmissionEndpoint: issueUrl,
-              isAuthorizedFundedProgram: true,
+              isAuthorizedFundedProgram: false,
               programScopeVerified: true,
               automationAllowed: true, // Opire bounty = commitment-verified authorization
               payerPayoutProbability: 0.70, // Founder Directive: Opire reward creator initiates payment after review; empirical P(pay) < 1.0
@@ -396,7 +396,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
                 requiresNegotiation: false,
                 payoutMethod: 'STRIPE_CONNECT',
                 deadline: null,
-                fundingClass: 'PREFUNDED_VERIFIED',
+                fundingClass: 'UNVERIFIED_BOUNTY',
                 providerBountyId: `${org}-${idx}`,
                 providerStatus: 'OPEN',
                 sponsorIdentity: org,
@@ -404,7 +404,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
                 authoritativeEvidenceUrl: url,
                 payerReputationPasses: true,
                 officialSubmissionEndpoint: issueUrl,
-                isAuthorizedFundedProgram: true,
+                isAuthorizedFundedProgram: false,
                 programScopeVerified: true,
                 automationAllowed: true, // Algora org board = funded authorization
                 payerPayoutProbability: 0.85, // Algora escrow empirical payout probability
@@ -477,7 +477,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               if (body.trim().length < 50) continue;
 
               const labels = (issue.labels || []).map((l: any) => l.name || '');
-              const bountyAmount = this.extractBountyAmount(labels, body, title);
+              const bountyAmount = this.extractProvisionalBountyAmount(labels, body, title);
               if (bountyAmount <= 0) continue;
 
               seenUrls.add(issueUrl);
@@ -514,7 +514,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
                 requiresNegotiation: false,
                 payoutMethod: 'CRYPTO_USDC',
                 deadline: null,
-                fundingClass: 'PAYMENT_COMMITMENT_VERIFIED',
+                fundingClass: 'UNVERIFIED_BOUNTY',
                 providerBountyId: `gitcoin-${issue.number}`,
                 providerStatus: 'OPEN',
                 sponsorIdentity: repoParts[0] || 'Gitcoin Funder',
@@ -522,7 +522,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
                 authoritativeEvidenceUrl: issueUrl,
                 payerReputationPasses: true,
                 officialSubmissionEndpoint: issueUrl,
-                isAuthorizedFundedProgram: true,
+                isAuthorizedFundedProgram: false,
                 programScopeVerified: true,
                 automationAllowed: true,
                 issueAgeMinutes,
@@ -536,11 +536,13 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
       );
     }
 
-  /**
-   * Extract bounty amount from GitHub labels, body, or title.
-   * Looks for patterns like $50, $100, /bounty 50, etc.
+  /** 
+   * Extract PROVISIONAL bounty amount from text. This is a candidate-discovery heuristic ONLY.
+   * The returned amount MUST NOT be used as financial truth.
+   * AuthoritativeBountyVerifier.verify() sets the real amount.
+   * @deprecated for financial truth — use AuthoritativeBountyVerifier
    */
-  private extractBountyAmount(labels: string[], body: string, title: string): number {
+  private extractProvisionalBountyAmount(labels: string[], body: string, title: string): number {
     // Check labels first (most reliable)
     for (const label of labels) {
       const match = label.match(/^\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)$/);

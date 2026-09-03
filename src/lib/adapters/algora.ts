@@ -779,9 +779,9 @@ Verdict: ${audit.verdict}${audit.rejectionReason ? ` (${audit.rejectionReason})`
       cashAmountRequired: 0,
       requiresPurchase: false,
       requiresNegotiation: false,
-      payoutMethod: 'PAYPAL',
+      payoutMethod: 'STRIPE_CONNECT',
       deadline: audit.deadline,
-      fundingClass: 'PREFUNDED_VERIFIED',
+      fundingClass: 'UNVERIFIED_BOUNTY',
       providerBountyId: audit.bountyUrl,
       providerStatus: audit.status,
       sponsorIdentity: audit.bountyProvider,
@@ -789,9 +789,9 @@ Verdict: ${audit.verdict}${audit.rejectionReason ? ` (${audit.rejectionReason})`
       authoritativeEvidenceUrl: audit.bountyUrl,
       payerReputationPasses: true,
       officialSubmissionEndpoint: audit.issueUrl,
-      isAuthorizedFundedProgram: audit.verified,
-      programScopeVerified: audit.isAutomatable && (audit.automationPolicyStatus === 'AI_POLICY_EXPLICITLY_ALLOWED' || audit.automationPolicyStatus === 'AI_POLICY_PROVIDER_AUTHORIZED'),
-      automationAllowed: audit.isAutomatable && (audit.automationPolicyStatus === 'AI_POLICY_EXPLICITLY_ALLOWED' || audit.automationPolicyStatus === 'AI_POLICY_PROVIDER_AUTHORIZED'),
+      isAuthorizedFundedProgram: false,
+      programScopeVerified: false,
+      automationAllowed: false,
     };
   }
 

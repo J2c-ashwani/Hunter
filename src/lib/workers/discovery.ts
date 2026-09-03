@@ -260,34 +260,33 @@ export class DiscoveryWorker {
           let humanActionReason: string | null = null;
           let humanActionInstructions: string | null = null;
 
-          // Determine Funding Classification & Machine Verifiable Provenance
-          const fundingClass: FundingClass = candidate.fundingClass || 'UNVERIFIED_BOUNTY';
-          const isPrefunded = fundingClass === 'PREFUNDED_VERIFIED';
-          const isCommitmentWithReputation = fundingClass === 'PAYMENT_COMMITMENT_VERIFIED' && (candidate.payerReputationPasses ?? true);
-
-          // LIVE_EXECUTION_ALLOWED = REAL_PROVIDER_RECORD AND SPECIFIC_BOUNTY_VERIFIED AND (PREFUNDED OR (COMMITMENT AND REPUTATION))
+          // ── Funding Classification: Regex is PROVISIONAL only ──
+          // FOUNDER RULE: Regex can discover candidates but can NEVER set
+          // reward_amount, funding_class, or READY.
+          // All candidates start as RESEARCH_DISCOVERED.
+          // Only AuthoritativeBountyVerifier (called at execution time) can promote to READY.
+          
           let automationStatus = 'RESEARCH_ONLY';
+          const fundingClass = candidate.fundingClass || 'UNVERIFIED_BOUNTY';
           const hasRealReward = candidate.claimedRewardAmount > 0;
-          const isFundedProgram = candidate.isAuthorizedFundedProgram === true;
-          const isAutomationPermitted = candidate.automationAllowed === true;
-          const isEligible = eligibility.status === 'ELIGIBLE' || eligibility.status === 'UNVERIFIED';
           const isNotScam = verification.legitimacyScore > 20;
 
-          const liveExecutionAllowed = 
-            hasRealReward &&
-            isFundedProgram &&
-            isAutomationPermitted &&
-            isEligible &&
-            isNotScam &&
-            (isPrefunded || isCommitmentWithReputation);
-
-          if (liveExecutionAllowed) {
-            automationStatus = 'AUTOMATION_ALLOWED';
-            status = 'READY';
-          } else if (hasRealReward && isNotScam) {
-            automationStatus = isAutomationPermitted ? 'AUTOMATION_ALLOWED' : 'RESEARCH_ONLY';
-            status = 'RESEARCH_DISCOVERED';
+          if (hasRealReward && isNotScam) {
+            // Candidate has a provisional reward and passed scam check.
+            // It stays RESEARCH_DISCOVERED until authoritative verification at execution time.
+            // Set automation status based on adapter flags for prioritization,
+            // but status NEVER becomes READY from discovery alone.
+            const isFundedProgram = candidate.isAuthorizedFundedProgram === true;
+            const isAutomationPermitted = candidate.automationAllowed === true;
+            if (isFundedProgram && isAutomationPermitted) {
+              automationStatus = 'AUTOMATION_ALLOWED';
+            }
           }
+          
+          // Status is ALWAYS RESEARCH_DISCOVERED from discovery.
+          // The Pre-Solve Gate in funded-work-executor.ts will promote to READY
+          // after authoritative bounty verification, payout rail check,
+          // claim protocol check, and submission viability check.
 
           // Resolve Dynamic Purpose Code
           const purposeClassification = PurposeCodeEngine.resolvePurposeCode(
@@ -413,38 +412,10 @@ export class DiscoveryWorker {
       ) AND status != 'SCAM_SUSPECTED'
     `, [now]);
 
-    // 2. Catch-up promotion: Verified opportunities from previous cycles that were
-    // ingested before the pipeline fixes may still be stuck at RESEARCH_DISCOVERED.
-    // Promote all bounties with AUTOMATION_ALLOWED and a verified funding class to READY.
-    const promoted = await db.execute(`
-      UPDATE opportunities SET
-        status = 'READY',
-        updated_at = ?
-      WHERE status = 'RESEARCH_DISCOVERED'
-        AND automation_status = 'AUTOMATION_ALLOWED'
-        AND funding_class IN ('PREFUNDED_VERIFIED', 'PAYMENT_COMMITMENT_VERIFIED')
-        AND reward_amount > 0
-        AND cash_required = 0
-        AND source_url NOT LIKE '%agent-playground%'
-        AND source_url NOT LIKE '%securebanana%'
-        AND source_url NOT LIKE '%agent-bounties%'
-        AND source_url NOT LIKE '%bounty-hunters%'
-        AND source_url NOT LIKE '%livefire%'
-        AND source_url NOT LIKE '%agent-trap%'
-        AND source_url NOT LIKE '%bounty-trap%'
-        AND source_url NOT LIKE '%agent-eval%'
-        AND source_url NOT LIKE '%slopstation%'
-        AND source_url NOT LIKE '%bounty-plaza%'
-        AND source_url NOT LIKE '%bounty-scout%'
-        AND source_url NOT LIKE '%nexaitechau%'
-        AND source_url NOT LIKE '%nex-agent%'
-        AND source_url NOT LIKE '%unsafelabs%'
-        AND source_url NOT LIKE '%Nexussyn/ai-growth%'
-        AND source_url NOT LIKE '%10xdev4u%'
-    `, [now]);
-    if (promoted.rowCount > 0) {
-      console.log(`[DiscoveryWorker] Catch-up promoted ${promoted.rowCount} verified opportunities to READY`);
-    }
+    // ── Catch-up promotion DISABLED ──
+    // Founder rule: READY requires authoritative bounty verification.
+    // Promotion from RESEARCH_DISCOVERED to READY happens ONLY through
+    // the Pre-Solve Gate at execution time, not through discovery catch-up.
 
     return { discoveredCount, verifiedCount, eligibleCount, scamsRejectedCount };
   }

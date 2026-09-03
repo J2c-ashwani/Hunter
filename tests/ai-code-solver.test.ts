@@ -322,6 +322,25 @@ describe('AI Code Solver (The Brain)', () => {
         ) VALUES (?, ?, ?, 'BOUNTY_SECURITY', 50, 'USD', 50.0, 1800, 'ELIGIBLE', 'READY', 'AUTOMATION_ALLOWED', ?, 'algora.io', 'Algora Bounty', 'PAYPAL', 'PREFUNDED_VERIFIED', 1, ?, ?, ?, ?)
       `, [testOppId, 'Remove disableAutoFocus in favor of focusOnHover', 'Deprecate disableAutoFocus', testUrl, new Date().toISOString(), new Date().toISOString(), new Date().toISOString(), new Date().toISOString()]);
 
+      // Mock PreSolveGate to pass (test is for AI solver, not gate verification)
+      const { PreSolveGate } = await import('../src/lib/engine/pre-solve-gate');
+      vi.spyOn(PreSolveGate, 'evaluate').mockResolvedValueOnce({
+        spendAI: true,
+        checklist: {
+          issueOpen: true, realBountyActive: true, amountAboveMinimum: true,
+          payerVerified: true, payoutRailReady: true, claimMechanismKnown: true,
+          claimExecutable: true, repoContributionAllowed: true, forkPossible: true,
+          pushPossible: true, prPossible: true, competitionAcceptable: true,
+          taskNotAlreadySolved: true, economicsPass: true,
+        },
+        blockers: [],
+        authoritativeAmount: 50,
+        authoritativeCurrency: 'USD',
+        bountyResult: null,
+        railResult: null,
+        claimResult: null,
+      });
+
       // Mock SafeHttpClient for freshness check
       const { SafeHttpClient } = await import('../src/lib/engine/http-client');
       vi.spyOn(SafeHttpClient, 'safeFetch').mockResolvedValueOnce({
