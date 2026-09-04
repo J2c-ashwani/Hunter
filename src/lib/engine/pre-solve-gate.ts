@@ -168,9 +168,21 @@ export class PreSolveGate {
           try {
             const prData = JSON.parse(prSearchRes.text);
             if (Array.isArray(prData.items)) {
-              checklist.taskNotAlreadySolved = (prData.total_count || 0) === 0;
+              // Search API matches the number token loosely. Verify exact issue reference:
+              const closingRegex = new RegExp(`(?:^|[.,;:•*\\-]|\\b(?:and|also))\\s*(?:fixes|fixed|closes|closed|resolves|resolved|fix|close|resolve)\\s*#${issueNumber}\\b`, 'i');
+              const isEpic = /(?:^|\b)(?:epic|umbrella)\b/i.test(issueData.title || '') || (issueData.body && /- \[[ x]\]\s*#/i.test(issueData.body));
+              const actuallyClosingPrs = prData.items.filter((item: any) => {
+                const text = `${item.title} ${item.body || ''}`;
+                return closingRegex.test(text);
+              });
+              // For open epics, merged subtask PRs do not close the overarching epic bounty
+              if (isEpic && issueData.state === 'open') {
+                checklist.taskNotAlreadySolved = true;
+              } else {
+                checklist.taskNotAlreadySolved = actuallyClosingPrs.length === 0;
+              }
               if (!checklist.taskNotAlreadySolved) {
-                blockers.push(`Issue #${issueNumber} already has ${prData.total_count} merged PR(s).`);
+                blockers.push(`Issue #${issueNumber} already has ${actuallyClosingPrs.length} merged PR(s) closing it.`);
               }
             } else {
               checklist.taskNotAlreadySolved = true; // Rate limit or fallback
@@ -191,7 +203,13 @@ export class PreSolveGate {
           try {
             const competingData = JSON.parse(competingRes.text);
             if (Array.isArray(competingData.items)) {
-              const competingCount = competingData.total_count || 0;
+              // Search API matches the number token loosely. Verify exact issue reference:
+              const refRegex = new RegExp(`(?:#${issueNumber}\\b|issues/${issueNumber}\\b)`, 'i');
+              const actuallyCompeting = competingData.items.filter((item: any) => {
+                const text = `${item.title} ${item.body || ''}`;
+                return refRegex.test(text);
+              });
+              const competingCount = actuallyCompeting.length;
               const maxCompeting = opp.reward_amount >= 100 ? MAX_COMPETING_PRS_LARGE_BOUNTY : MAX_COMPETING_PRS_SMALL_BOUNTY;
               checklist.competitionAcceptable = competingCount <= maxCompeting;
               if (!checklist.competitionAcceptable) {

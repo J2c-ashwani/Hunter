@@ -534,8 +534,8 @@ ${fileSection}
       for (const kw of uniqueKeywords) {
         if (nameLower.includes(kw)) score++;
       }
-      // Boost source files over configs
-      if (relPath.match(/\.(ts|tsx|js|jsx|py|go|rs)$/)) score += 2;
+      // Boost source files and web assets over lockfiles
+      if (relPath.match(/\.(ts|tsx|js|jsx|py|go|rs|json|webmanifest|html)$/)) score += 2;
       return { relPath, score };
     });
 

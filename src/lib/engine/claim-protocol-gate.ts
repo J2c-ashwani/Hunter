@@ -56,12 +56,10 @@ export class ClaimProtocolGate {
     // 2. Include /claim #issueNumber in PR body
     // 3. Some bounties require UI demo video
     // 4. Must have Algora account linked to GitHub
-    const needsVideo = Boolean(issueBody && (
-      issueBody.toLowerCase().includes('video') ||
-      issueBody.toLowerCase().includes('demo') ||
-      issueBody.toLowerCase().includes('screen recording') ||
-      issueBody.toLowerCase().includes('loom')
-    ));
+    const lowerBody = (issueBody || '').toLowerCase();
+    const needsVideo = Boolean(
+      /(?:demo\s+video|video\s+demo|screen\s+recording|record\s+a\s+video|loom\.com|loom\s+video)/i.test(lowerBody)
+    );
     
     // Check if we have an Algora account
     const hasAlgoraAccount = Boolean(process.env.ALGORA_ACCOUNT_LINKED === 'true');

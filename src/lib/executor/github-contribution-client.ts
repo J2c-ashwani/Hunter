@@ -23,6 +23,7 @@ export interface ContributionOptions {
   prBody: string;
   contributorName?: string;
   contributorEmail?: string;
+  baseBranch?: string;
 }
 
 export class GitHubContributionClient {
@@ -98,8 +99,24 @@ export class GitHubContributionClient {
             error: `Failed to fork repository ${upstreamOwner}/${upstreamRepo}: ${forkCreateRes.text?.slice(0, 200)}`,
           };
         }
-        // Wait 3 seconds for fork provisioning
-        await new Promise((r) => setTimeout(r, 3000));
+        // Poll for fork readiness (up to 20 seconds)
+        let forkReady = false;
+        for (let i = 0; i < 10; i++) {
+          await new Promise((r) => setTimeout(r, 2000));
+          const checkReady = await SafeHttpClient.safeFetch(`https://api.github.com/repos/${authUser}/${upstreamRepo}`, {
+            headers,
+          });
+          if (checkReady.ok) {
+            forkReady = true;
+            break;
+          }
+        }
+        if (!forkReady) {
+          return {
+            success: false,
+            error: `Fork of ${upstreamOwner}/${upstreamRepo} was created but did not become ready within 20s.`,
+          };
+        }
       }
 
       // 3. Configure Git credentials for pushing branch
@@ -140,7 +157,25 @@ export class GitHubContributionClient {
         };
       }
 
-      // 4. Create Upstream Pull Request
+      // 4. Determine Upstream Base Branch
+      let targetBase = options.baseBranch;
+      if (!targetBase) {
+        const repoMetaRes = await SafeHttpClient.safeFetch(
+          `https://api.github.com/repos/${upstreamOwner}/${upstreamRepo}`,
+          { headers, timeoutMs: 5000 }
+        );
+        if (repoMetaRes.ok && repoMetaRes.text) {
+          try {
+            const repoMeta = JSON.parse(repoMetaRes.text);
+            targetBase = repoMeta.default_branch;
+          } catch {
+            // ignore
+          }
+        }
+      }
+      targetBase = targetBase || 'main';
+
+      // Create Upstream Pull Request
       const prCreateRes = await SafeHttpClient.safeFetch(
         `https://api.github.com/repos/${upstreamOwner}/${upstreamRepo}/pulls`,
         {
@@ -150,33 +185,38 @@ export class GitHubContributionClient {
             title: prTitle,
             body: prBody,
             head: `${authUser}:${branchName}`,
-            base: 'main', // Default branch fallback handled below
+            base: targetBase,
           }),
         }
       );
 
-      // If base 'main' failed, retry with 'master'
+      // If specified base failed, retry with 'main' or 'master'
       let finalPrData: any;
       if (!prCreateRes.ok && prCreateRes.text?.includes('base')) {
-        const retryRes = await SafeHttpClient.safeFetch(
-          `https://api.github.com/repos/${upstreamOwner}/${upstreamRepo}/pulls`,
-          {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              title: prTitle,
-              body: prBody,
-              head: `${authUser}:${branchName}`,
-              base: 'master',
-            }),
-          }
-        );
-        if (retryRes.ok && retryRes.text) {
+        const fallbackBases = ['main', 'master'].filter(b => b !== targetBase);
+        let retryRes: any = null;
+        for (const fb of fallbackBases) {
+          retryRes = await SafeHttpClient.safeFetch(
+            `https://api.github.com/repos/${upstreamOwner}/${upstreamRepo}/pulls`,
+            {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                title: prTitle,
+                body: prBody,
+                head: `${authUser}:${branchName}`,
+                base: fb,
+              }),
+            }
+          );
+          if (retryRes.ok && retryRes.text) break;
+        }
+        if (retryRes && retryRes.ok && retryRes.text) {
           finalPrData = JSON.parse(retryRes.text);
         } else {
           return {
             success: false,
-            error: `GitHub API PR creation failed: ${retryRes.text?.slice(0, 300)}`,
+            error: `GitHub API PR creation failed with base ${targetBase}: ${prCreateRes.text?.slice(0, 300)}`,
           };
         }
       } else if (prCreateRes.ok && prCreateRes.text) {
