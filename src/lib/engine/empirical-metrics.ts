@@ -22,6 +22,12 @@ export interface EmpiricalFunnelStats {
   };
 }
 
+/**
+ * Official Post-Launch Revenue Cohort Start Timestamp
+ * September 5, 2026 at 10:00 AM India Standard Time (IST) = 2026-09-05T04:30:00Z
+ */
+export const OFFICIAL_REVENUE_COHORT_START = '2026-09-05T04:30:00Z';
+
 export class EmpiricalMetricsEngine {
   /**
    * Calculates actual observed metrics strictly from database records
@@ -105,14 +111,15 @@ export class EmpiricalMetricsEngine {
    * Tracks strictly monotonic milestone achievements for opportunities in the cohort,
    * completely avoiding mixing current inventory with historical outputs.
    */
-  public static async getOpportunityLifecycleFunnel(cohortSince?: string): Promise<{
+  public static async getOpportunityLifecycleFunnel(cohortSince: string = OFFICIAL_REVENUE_COHORT_START): Promise<{
     cohortWindow: string;
     funnel: Array<{ stage: string; count: number; conversionPct: number }>;
     leakStage: string;
   }> {
     const db = getDb();
-    const whereClause = cohortSince ? 'WHERE o.created_at >= ?' : '';
-    const params = cohortSince ? [cohortSince] : [];
+    const isAllTime = cohortSince === 'ALL_TIME';
+    const whereClause = !isAllTime ? 'WHERE o.created_at >= ?' : '';
+    const params = !isAllTime ? [cohortSince] : [];
 
     const discovered = (await db.queryOne(`SELECT COUNT(*) as count FROM opportunities o ${whereClause}`, params))?.count || 0;
     const moneyVerified = (await db.queryOne(`
@@ -207,7 +214,7 @@ export class EmpiricalMetricsEngine {
   /**
    * Generates the Operational Revenue Report requested by CEO
    */
-  public static async getOperationalRevenueReport(cohortSince?: string): Promise<{
+  public static async getOperationalRevenueReport(cohortSince: string = OFFICIAL_REVENUE_COHORT_START): Promise<{
     since: string;
     realOpportunitiesDiscovered: number;
     moneyVerified: number;
@@ -226,8 +233,9 @@ export class EmpiricalMetricsEngine {
     netCashUsd: number;
   }> {
     const db = getDb();
-    const whereClause = cohortSince ? 'WHERE o.created_at >= ?' : '';
-    const params = cohortSince ? [cohortSince] : [];
+    const isAllTime = cohortSince === 'ALL_TIME';
+    const whereClause = !isAllTime ? 'WHERE o.created_at >= ?' : '';
+    const params = !isAllTime ? [cohortSince] : [];
 
     const realOpportunitiesDiscovered = (await db.queryOne(`
       SELECT COUNT(*) as count FROM opportunities o
@@ -255,8 +263,8 @@ export class EmpiricalMetricsEngine {
       o.status = 'READY'
     `, params))?.count || 0;
 
-    const claimsWhere = cohortSince ? 'WHERE c.executed_at >= ?' : '';
-    const claimsParams = cohortSince ? [cohortSince] : [];
+    const claimsWhere = !isAllTime ? 'WHERE c.executed_at >= ?' : '';
+    const claimsParams = !isAllTime ? [cohortSince] : [];
 
     const aiExecutions = (await db.queryOne(`
       SELECT COUNT(*) as count FROM opportunity_claims c
@@ -299,8 +307,8 @@ export class EmpiricalMetricsEngine {
       c.reconciliation_status = 'PENDING_PAYOUT'
     `, claimsParams))?.count || 0;
 
-    const ledgerWhere = cohortSince ? 'WHERE timestamp >= ?' : '';
-    const ledgerParams = cohortSince ? [cohortSince] : [];
+    const ledgerWhere = !isAllTime ? 'WHERE timestamp >= ?' : '';
+    const ledgerParams = !isAllTime ? [cohortSince] : [];
 
     const bankReceived = (await db.queryOne(`
       SELECT COUNT(*) as count FROM financial_ledger
