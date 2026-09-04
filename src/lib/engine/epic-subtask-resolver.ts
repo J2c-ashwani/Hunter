@@ -33,6 +33,11 @@ export interface EpicSubtaskResolution {
 export class EpicSubtaskResolver {
   /**
    * Determine if an issue is an Epic and resolve child subtasks.
+   * 
+   * CEO MANDATORY INVARIANT:
+   *   SINGLE ISSUE != AUTOMATIC PAYMENT_SCOPE_CONFIRMED.
+   *   paymentScopeConfirmed = true ONLY IF provider bounty record exactly maps to
+   *   repository + issue + amount + task scope.
    */
   public static resolve(params: {
     issueNumber: number;
@@ -40,10 +45,41 @@ export class EpicSubtaskResolver {
     issueBody: string;
     bountyAmount: number;
     intendedTargetScope?: string; // e.g. path or child issue number
+    // CEO Directive 2: Provider mapping verification
+    providerBountyVerified?: boolean;
+    providerRepository?: string;
+    targetRepository?: string;
+    providerIssueNumber?: number;
+    authoritativeRewardAmount?: number;
   }): EpicSubtaskResolution {
-    const { issueNumber, issueTitle, issueBody, bountyAmount, intendedTargetScope } = params;
+    const {
+      issueNumber,
+      issueTitle,
+      issueBody,
+      bountyAmount,
+      intendedTargetScope,
+      providerBountyVerified,
+      providerRepository,
+      targetRepository,
+      providerIssueNumber,
+      authoritativeRewardAmount,
+    } = params;
     const lowerTitle = (issueTitle || '').toLowerCase();
     const lowerBody = (issueBody || '').toLowerCase();
+
+    const isVerified = providerBountyVerified === true;
+    const effectiveAmount = authoritativeRewardAmount ?? bountyAmount;
+    const hasPositiveReward = effectiveAmount > 0;
+    const issueMatches = providerIssueNumber === undefined || providerIssueNumber === issueNumber;
+
+    let repoMatches = true;
+    if (providerRepository && targetRepository) {
+      const normProvider = providerRepository.toLowerCase().replace(/\.git$/, '').trim();
+      const normTarget = targetRepository.toLowerCase().replace(/\.git$/, '').trim();
+      repoMatches = normProvider === normTarget || normProvider.endsWith('/' + normTarget) || normTarget.endsWith('/' + normProvider);
+    }
+
+    const providerMappingValid = isVerified && hasPositiveReward && issueMatches && repoMatches;
 
     // 1. Detect if issue is an Epic / Umbrella task
     const isEpic = (
@@ -54,6 +90,28 @@ export class EpicSubtaskResolver {
     );
 
     if (!isEpic) {
+      // CEO DIRECTIVE 2: SINGLE ISSUE != AUTOMATIC PAYMENT_SCOPE_CONFIRMED
+      if (!providerMappingValid) {
+        let reason = 'PAYMENT_SCOPE_UNCONFIRMED: ';
+        if (!isVerified) {
+          reason += 'Single issue does not have an authoritative provider bounty record mapping to this exact repository and issue.';
+        } else if (!hasPositiveReward) {
+          reason += `Authoritative reward amount is $${effectiveAmount} (must be > 0).`;
+        } else if (!issueMatches) {
+          reason += `Provider bounty record issue #${providerIssueNumber} does not match target issue #${issueNumber}.`;
+        } else {
+          reason += `Provider repo '${providerRepository}' does not match target repo '${targetRepository}'.`;
+        }
+
+        return {
+          isEpic: false,
+          subtasks: [],
+          paymentScope: 'SINGLE_TASK',
+          paymentScopeConfirmed: false,
+          blockerReason: reason,
+        };
+      }
+
       return {
         isEpic: false,
         subtasks: [],
@@ -106,6 +164,19 @@ export class EpicSubtaskResolver {
         };
       }
 
+      // If child task has explicit allocation, it also requires valid provider mapping
+      if (!providerMappingValid) {
+        return {
+          isEpic: true,
+          parentEpicNumber: issueNumber,
+          subtasks,
+          targetedSubtask,
+          paymentScope: 'SUBTASK_ALLOCATED',
+          paymentScopeConfirmed: false,
+          blockerReason: `PAYMENT_SCOPE_UNCONFIRMED: Child task #${targetedSubtask.subtaskNumber} has allocated amount $${targetedSubtask.allocatedRewardAmount}, but authoritative provider record is unconfirmed.`,
+        };
+      }
+
       return {
         isEpic: true,
         parentEpicNumber: issueNumber,
@@ -113,6 +184,18 @@ export class EpicSubtaskResolver {
         targetedSubtask,
         paymentScope: 'SUBTASK_ALLOCATED',
         paymentScopeConfirmed: true,
+      };
+    }
+
+    // If no child task targeted, the entire epic is attempted:
+    if (!providerMappingValid) {
+      return {
+        isEpic: true,
+        parentEpicNumber: issueNumber,
+        subtasks,
+        paymentScope: 'ENTIRE_EPIC',
+        paymentScopeConfirmed: false,
+        blockerReason: 'PAYMENT_SCOPE_UNCONFIRMED: Epic task does not have a verified authoritative provider bounty record.',
       };
     }
 

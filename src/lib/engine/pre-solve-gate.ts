@@ -96,6 +96,7 @@ export interface PreSolveOpportunityInput {
   payout_certainty: number;
   risk_score: number;
   funding_class: string;
+  title?: string;
   description?: string;
 }
 
@@ -168,13 +169,33 @@ export class PreSolveGate {
           blockers.push(`Issue #${issueNumber} is ${issueData.state} (not open).`);
         }
 
+        // ── Check 2: Real bounty active (Authoritative Provider Verification) ──
+        bountyResult = await AuthoritativeBountyVerifier.verify(
+          opp.source_url,
+          opp.source_domain,
+          opp.reward_amount,
+          issueData.body || opp.description,
+        );
+        checklist.realBountyActive = bountyResult.verified;
+        if (!bountyResult.verified) {
+          blockers.push(`Bounty verification failed: ${bountyResult.rejectionReason}`);
+        }
+        authoritativeAmount = bountyResult.authoritativeAmount;
+        authoritativeCurrency = bountyResult.currency;
+
         // ── Check: Payment Scope Confirmed (CEO MANDATORY HARD GATE) ──
+        // Enforces: SINGLE ISSUE != AUTOMATIC PAYMENT_SCOPE_CONFIRMED
         epicResolution = EpicSubtaskResolver.resolve({
           issueNumber,
           issueTitle: issueData.title || '',
           issueBody: issueData.body || '',
           bountyAmount: opp.reward_amount,
           intendedTargetScope: opp.description || '',
+          providerBountyVerified: bountyResult.verified,
+          providerRepository: bountyResult.record?.exactRepo,
+          targetRepository: `${owner}/${repo}`,
+          providerIssueNumber: bountyResult.record?.exactIssueNumber,
+          authoritativeRewardAmount: authoritativeAmount,
         });
         checklist.paymentScopeConfirmed = epicResolution.paymentScopeConfirmed;
         if (!checklist.paymentScopeConfirmed) {
@@ -296,19 +317,53 @@ export class PreSolveGate {
       blockers.push(`GitHub API error: ${(err as Error).message}`);
     }
 
-    // ── Check 2: Real bounty active (VOLATILE — re-verify via provider) ──
-    bountyResult = await AuthoritativeBountyVerifier.verify(
-      opp.source_url,
-      opp.source_domain,
-      opp.reward_amount,
-      opp.description,
-    );
-    checklist.realBountyActive = bountyResult.verified;
-    if (!bountyResult.verified) {
-      blockers.push(`Bounty verification failed: ${bountyResult.rejectionReason}`);
+    // ── Check 2: Real bounty active (fallback if GitHub API fetch failed earlier) ──
+    if (!bountyResult) {
+      bountyResult = await AuthoritativeBountyVerifier.verify(
+        opp.source_url,
+        opp.source_domain,
+        opp.reward_amount,
+        opp.description,
+      );
+      checklist.realBountyActive = bountyResult.verified;
+      if (!bountyResult.verified) {
+        blockers.push(`Bounty verification failed: ${bountyResult.rejectionReason}`);
+      }
+      authoritativeAmount = bountyResult.authoritativeAmount;
+      authoritativeCurrency = bountyResult.currency;
     }
-    authoritativeAmount = bountyResult.authoritativeAmount;
-    authoritativeCurrency = bountyResult.currency;
+
+    // ── Check: Payment Scope Confirmed (Fallback if GitHub API unreachable) ──
+    if (!epicResolution) {
+      epicResolution = EpicSubtaskResolver.resolve({
+        issueNumber,
+        issueTitle: opp.title || '',
+        issueBody: opp.description || '',
+        bountyAmount: opp.reward_amount,
+        intendedTargetScope: opp.description || '',
+        providerBountyVerified: bountyResult.verified,
+        providerRepository: bountyResult.record?.exactRepo,
+        targetRepository: `${owner}/${repo}`,
+        providerIssueNumber: bountyResult.record?.exactIssueNumber,
+        authoritativeRewardAmount: authoritativeAmount,
+      });
+      checklist.paymentScopeConfirmed = epicResolution.paymentScopeConfirmed;
+      if (!checklist.paymentScopeConfirmed) {
+        blockers.push(epicResolution.blockerReason || 'Payment scope unconfirmed.');
+      }
+    }
+
+    // ── Check: Feasibility (Fallback if GitHub API unreachable) ──
+    if (!feasibilityResult) {
+      feasibilityResult = AcceptanceCriteriaGate.extractAndValidateFeasibility({
+        title: opp.title || '',
+        body: opp.description || '',
+      });
+      checklist.acceptanceCriteriaFeasible = feasibilityResult.feasible;
+      if (!feasibilityResult.feasible) {
+        blockers.push(feasibilityResult.blockerReason || 'Task acceptance criteria not feasible autonomously.');
+      }
+    }
 
     // ── Check 3: Amount above minimum ──
     checklist.amountAboveMinimum = authoritativeAmount >= MIN_EXECUTABLE_BOUNTY;

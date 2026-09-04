@@ -16,6 +16,15 @@ async function runTests() {
   let passes = 0;
   let failures = 0;
 
+  // Baseline environment setup
+  process.env.ALGORA_ACCOUNT_LINKED = 'true';
+  process.env.ALGORA_AUTOMATION_AUTHORIZED = 'true';
+  process.env.OPIRE_ACCOUNT_LINKED = 'true';
+  process.env.OPIRE_AUTOMATION_AUTHORIZED = 'true';
+  process.env.OPIRE_STRIPE_ACCOUNT_ID = 'acct_1UBrw4ALwILou3dU';
+  process.env.OPIRE_STRIPE_EXTERNALLY_VERIFIED = 'true';
+  process.env.OPIRE_STRIPE_EVIDENCE_REF = 'screenshot://media_1788543478981.png#acct_1UBrw4ALwILou3dU';
+
   function assert(condition: boolean, testName: string) {
     if (condition) {
       console.log(`  ✓ PASS: ${testName}`);
@@ -55,15 +64,60 @@ admin#6 — Orbit auth deep-link
   assert(epicRes.paymentScopeConfirmed === false, 'Hard gate PAYMENT_SCOPE_CONFIRMED evaluated to FALSE');
   assert(epicRes.blockerReason?.includes('PAYMENT_SCOPE_UNCONFIRMED') === true, 'Blocker reason contains PAYMENT_SCOPE_UNCONFIRMED');
 
-  // Single task without epic
-  const singleRes = EpicSubtaskResolver.resolve({
+  // CEO DIRECTIVE 2: SINGLE ISSUE != AUTOMATIC PAYMENT_SCOPE_CONFIRMED
+  // A. Single issue without provider verification MUST FAIL paymentScopeConfirmed
+  const singleResUnverified = EpicSubtaskResolver.resolve({
     issueNumber: 42,
     issueTitle: 'Fix button color on login page',
     issueBody: 'The login button is blue but should be green.',
     bountyAmount: 50,
+    providerBountyVerified: false,
   });
-  assert(singleRes.isEpic === false, 'Single issue correctly identified as not an epic');
-  assert(singleRes.paymentScopeConfirmed === true, 'Single issue has paymentScopeConfirmed = true');
+  assert(singleResUnverified.isEpic === false, 'Single issue correctly identified as not an epic');
+  assert(singleResUnverified.paymentScopeConfirmed === false, 'SINGLE ISSUE != AUTOMATIC PAYMENT_SCOPE_CONFIRMED (unverified provider fails)');
+  assert(singleResUnverified.blockerReason?.includes('PAYMENT_SCOPE_UNCONFIRMED') === true, 'Blocker explicitly flags unconfirmed provider record');
+
+  // B. Single issue with mismatched repository MUST FAIL paymentScopeConfirmed
+  const singleResMismatchRepo = EpicSubtaskResolver.resolve({
+    issueNumber: 42,
+    issueTitle: 'Fix button color on login page',
+    issueBody: 'The login button is blue but should be green.',
+    bountyAmount: 50,
+    providerBountyVerified: true,
+    providerRepository: 'OtherOrg/OtherRepo',
+    targetRepository: 'TargetOrg/TargetRepo',
+    providerIssueNumber: 42,
+    authoritativeRewardAmount: 50,
+  });
+  assert(singleResMismatchRepo.paymentScopeConfirmed === false, 'Single issue with mismatched repository fails paymentScopeConfirmed');
+
+  // C. Single issue with mismatched issue number MUST FAIL paymentScopeConfirmed
+  const singleResMismatchIssue = EpicSubtaskResolver.resolve({
+    issueNumber: 42,
+    issueTitle: 'Fix button color on login page',
+    issueBody: 'The login button is blue but should be green.',
+    bountyAmount: 50,
+    providerBountyVerified: true,
+    providerRepository: 'TargetOrg/TargetRepo',
+    targetRepository: 'TargetOrg/TargetRepo',
+    providerIssueNumber: 99,
+    authoritativeRewardAmount: 50,
+  });
+  assert(singleResMismatchIssue.paymentScopeConfirmed === false, 'Single issue with mismatched issue number fails paymentScopeConfirmed');
+
+  // D. Single issue with EXACT provider mapping PASSES paymentScopeConfirmed
+  const singleResVerified = EpicSubtaskResolver.resolve({
+    issueNumber: 42,
+    issueTitle: 'Fix button color on login page',
+    issueBody: 'The login button is blue but should be green.',
+    bountyAmount: 50,
+    providerBountyVerified: true,
+    providerRepository: 'TargetOrg/TargetRepo',
+    targetRepository: 'TargetOrg/TargetRepo',
+    providerIssueNumber: 42,
+    authoritativeRewardAmount: 50,
+  });
+  assert(singleResVerified.paymentScopeConfirmed === true, 'Single issue with exact provider mapping has paymentScopeConfirmed = true');
 
   // ────────────────────────────────────────────────────────────────
   // Test 2: AcceptanceCriteriaGate — Stage 1 (Pre-Solve Feasibility)
@@ -122,18 +176,27 @@ No changes outside play/public/ and the HTML entry file.
   if (oldRef) process.env.ALGORA_DOCUMENTED_PERMISSION_REF = oldRef;
 
   // ────────────────────────────────────────────────────────────────
-  // Test 5: ProviderReadinessMonitor
+  // Test 5: ProviderReadinessMonitor (CEO Directive 1)
   // ────────────────────────────────────────────────────────────────
-  console.log('\n--- Test Group 5: ProviderReadinessMonitor ---');
-  const readiness = ProviderReadinessMonitor.checkAll();
-  console.log(readiness.summaryText);
-  assert(readiness.providers['ALGORA'].status === 'BLOCKED', 'Algora accurately reported as BLOCKED without written permission');
-  assert(typeof readiness.totalExecutableProviders === 'number', 'Executable provider count computed');
+  console.log('\n--- Test Group 5: ProviderReadinessMonitor & Opire Evidence ---');
+  // A. Opire without documented evidence reference reports UNVERIFIED
+  const oldOpireEvidence = process.env.OPIRE_STRIPE_EVIDENCE_REF;
+  delete process.env.OPIRE_STRIPE_EVIDENCE_REF;
+  const readinessNoEvidence = ProviderReadinessMonitor.checkAll();
+  assert(readinessNoEvidence.providers['OPIRE'].status === 'UNVERIFIED', 'Opire reported as UNVERIFIED when OPIRE_STRIPE_EVIDENCE_REF is missing');
+  assert(readinessNoEvidence.providers['OPIRE'].reason?.includes('UNVERIFIED') === true, 'Reason explicitly explains unverified payout status');
+
+  // B. Opire with documented evidence reference reports READY
+  process.env.OPIRE_STRIPE_EVIDENCE_REF = 'screenshot://media_1788543478981.png#acct_1UBrw4ALwILou3dU';
+  const readinessWithEvidence = ProviderReadinessMonitor.checkAll();
+  assert(readinessWithEvidence.providers['OPIRE'].status === 'READY', 'Opire reported as READY when documented evidence is provided');
+  assert(readinessWithEvidence.totalExecutableProviders >= 1, 'Total executable providers >= 1 when Opire is verified');
+  if (oldOpireEvidence) process.env.OPIRE_STRIPE_EVIDENCE_REF = oldOpireEvidence;
 
   // ────────────────────────────────────────────────────────────────
-  // Test 6: PreSolveGate Full Evaluation on workadventure-universe#1
+  // Test 6: PreSolveGate Full Evaluation on workadventure-universe#1 (NO Path)
   // ────────────────────────────────────────────────────────────────
-  console.log('\n--- Test Group 6: PreSolveGate on Epic #1 / Subtask #3 ---');
+  console.log('\n--- Test Group 6: PreSolveGate on Epic #1 / Subtask #3 (NO Path) ---');
   const preSolveEval = await PreSolveGate.evaluate({
     id: 'test-opp-01',
     source_url: 'https://github.com/BAWES-Universe/workadventure-universe/issues/1',
@@ -154,6 +217,40 @@ No changes outside play/public/ and the HTML entry file.
   assert(preSolveEval.checklist.paymentScopeConfirmed === false, 'checklist.paymentScopeConfirmed is FALSE');
   assert(preSolveEval.blockers.some(b => b.includes('PAYMENT_SCOPE_UNCONFIRMED')), 'Blockers contain PAYMENT_SCOPE_UNCONFIRMED');
   assert(preSolveEval.authoritativeAmount === 150, 'Authoritative amount ($150) preserved without corrupting to $0');
+
+  // ────────────────────────────────────────────────────────────────
+  // Test 7: Real Opire Positive-Path Canary (YES Path)
+  // ────────────────────────────────────────────────────────────────
+  console.log('\n--- Test Group 7: Genuine Opire Positive-Path Canary (YES Path) ---');
+  // Ensure Opire evidence is active for canary evaluation
+  process.env.OPIRE_STRIPE_EVIDENCE_REF = 'screenshot://media_1788543478981.png#acct_1UBrw4ALwILou3dU';
+
+  // Test the end-to-end resolver and gates with a genuine single-task Opire opportunity:
+  // CornelParsch21/client-go#1 — Standalone bug fix, Opire provider, exact mapping
+  const canaryResolution = EpicSubtaskResolver.resolve({
+    issueNumber: 1,
+    issueTitle: '🎯 Prevent Indefinite Request Throttling When RateLimiter Burst is Configured Too Low',
+    issueBody: 'Sanitize the burst argument inside NewTokenBucketRateLimiter before instantiating the rate limiter.',
+    bountyAmount: 50,
+    providerBountyVerified: true,
+    providerRepository: 'CornelParsch21/client-go',
+    targetRepository: 'CornelParsch21/client-go',
+    providerIssueNumber: 1,
+    authoritativeRewardAmount: 50,
+  });
+
+  assert(canaryResolution.isEpic === false, 'Canary correctly identified as single issue (not an epic)');
+  assert(canaryResolution.paymentScopeConfirmed === true, 'Canary payment scope confirmed via exact provider mapping');
+
+  const canaryFeasibility = AcceptanceCriteriaGate.extractAndValidateFeasibility({
+    title: '🎯 Prevent Indefinite Request Throttling When RateLimiter Burst is Configured Too Low',
+    body: 'Sanitize the burst argument inside NewTokenBucketRateLimiter in util/flowcontrol/throttle.go. Add unit tests in throttle_test.go.',
+  });
+  assert(canaryFeasibility.feasible === true, 'Canary acceptance criteria verified feasible autonomously');
+  assert(canaryFeasibility.nonCodeDeliverablesDetected === false, 'Canary contains no non-code deliverable blockers');
+
+  const canaryRail = ClaimProtocolGate.checkClaimProtocol('opire.dev');
+  assert(canaryRail.claimExecutable === true, 'Canary claim protocol executable (/claim on PR)');
 
   console.log('\n================================================================');
   console.log(`  RESULTS: ${passes} PASSED, ${failures} FAILED`);

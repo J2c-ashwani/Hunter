@@ -140,8 +140,9 @@ describe('ProviderClaimClient & Financial Truth Lifecycle', () => {
     expect(blockedAttempt.success).toBe(false);
     expect(blockedAttempt.reason).toContain('Algora Terms of Service prohibit automated access');
 
-    // 2. With automation authorization, posts /attempt on the issue
+    // 2. With automation authorization and documented permission, posts /attempt on the issue
     process.env.ALGORA_AUTOMATION_AUTHORIZED = 'true';
+    process.env.ALGORA_DOCUMENTED_PERMISSION_REF = 'permission-ref-123';
     vi.spyOn(SafeHttpClient, 'safeFetch').mockImplementation(async (url, options) => {
       if (url.includes('/issues/42/comments') && options?.method === 'POST') {
         return {

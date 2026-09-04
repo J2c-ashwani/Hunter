@@ -13,7 +13,7 @@ import { PayoutRailGate } from './payout-rail-gate';
 
 export interface ProviderStatus {
   name: string;
-  status: 'READY' | 'BLOCKED';
+  status: 'READY' | 'BLOCKED' | 'UNVERIFIED';
   payoutRail: string;
   accountLinked: boolean;
   railReady: boolean;
@@ -63,26 +63,37 @@ export class ProviderReadinessMonitor {
       reason: algoraReason,
     };
 
-    // 2. Opire Evaluation
+    // 2. Opire Evaluation (CEO MANDATORY INVARIANT: Do NOT accept READY without external proof)
     const opireLinked = process.env.OPIRE_ACCOUNT_LINKED === 'true';
     const opireRailCheck = PayoutRailGate.checkReceivable('opire.dev');
     const opireAutomationPermitted = process.env.OPIRE_AUTOMATION_AUTHORIZED !== 'false';
+    const opireEvidenceRef = (process.env.OPIRE_STRIPE_EVIDENCE_REF || '').trim();
 
     let opireReason: string | undefined;
+    let opireStatus: 'READY' | 'BLOCKED' | 'UNVERIFIED' = 'BLOCKED';
+
     if (!opireLinked) {
       opireReason = 'OPIRE_ACCOUNT_LINKED is not true';
+      opireStatus = 'BLOCKED';
     } else if (!opireRailCheck.receivable) {
-      opireReason = `Payout rail blocked: ${opireRailCheck.blockerReason}`;
+      opireReason = opireRailCheck.blockerReason;
+      opireStatus = (opireReason && opireReason.includes('UNVERIFIED')) ? 'UNVERIFIED' : 'BLOCKED';
     } else if (!opireAutomationPermitted) {
       opireReason = 'OPIRE_AUTOMATION_AUTHORIZED is false';
+      opireStatus = 'BLOCKED';
+    } else if (!opireEvidenceRef) {
+      opireReason = 'OPIRE = UNVERIFIED: No documented payout readiness evidence reference (OPIRE_STRIPE_EVIDENCE_REF missing)';
+      opireStatus = 'UNVERIFIED';
+    } else {
+      opireStatus = 'READY';
     }
 
     providers['OPIRE'] = {
       name: 'Opire',
-      status: opireLinked && opireRailCheck.receivable && opireAutomationPermitted ? 'READY' : 'BLOCKED',
+      status: opireStatus,
       payoutRail: 'STRIPE_CONNECT',
       accountLinked: opireLinked,
-      railReady: opireRailCheck.receivable,
+      railReady: opireRailCheck.receivable && Boolean(opireEvidenceRef),
       automationPermitted: opireAutomationPermitted,
       reason: opireReason,
     };
@@ -118,7 +129,7 @@ export class ProviderReadinessMonitor {
     ];
 
     for (const [key, p] of Object.entries(providers)) {
-      const badge = p.status === 'READY' ? '✓ READY  ' : '✗ BLOCKED';
+      const badge = p.status === 'READY' ? '✓ READY     ' : p.status === 'UNVERIFIED' ? '? UNVERIFIED' : '✗ BLOCKED   ';
       const reasonStr = p.reason ? ` (${p.reason})` : '';
       lines.push(`  ${key.padEnd(8)} : ${badge}${reasonStr}`);
     }

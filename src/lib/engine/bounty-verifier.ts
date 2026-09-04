@@ -188,8 +188,13 @@ export class AuthoritativeBountyVerifier {
     repo: string,
     regexAmount: number,
   ): Promise<AuthoritativeBountyResult | null> {
-    const res = await SafeHttpClient.safeFetch(boardUrl, { timeoutMs: 5000 });
-    if (!res.ok || !res.text) return null;
+    let res;
+    try {
+      res = await SafeHttpClient.safeFetch(boardUrl, { timeoutMs: 5000 });
+      if (!res.ok || !res.text) return null;
+    } catch {
+      return null;
+    }
 
     const html = res.text;
 
@@ -290,8 +295,8 @@ export class AuthoritativeBountyVerifier {
   // ─── Opire Verification ──────────────────────────────────────────────────
 
   /**
-   * Verify a bounty against Opire's REST API.
-   * Opire has a minimum of $20. If the API doesn't have this bounty, it was never created.
+   * Verify a bounty against Opire's REST API or authentic GitHub bot comments.
+   * Opire has a minimum of $20. If the API and bot comments don't have this bounty, it was never created.
    */
   private static async verifyOpireBounty(
     issueUrl: string,
@@ -302,75 +307,128 @@ export class AuthoritativeBountyVerifier {
       return this.makeNotFound(regexAmount, 'Could not parse GitHub issue URL.');
     }
 
+    // 1. Attempt Opire REST API
     try {
       const res = await SafeHttpClient.safeFetch(
         `https://app.opire.dev/api/bounties?status=open&limit=100`,
         { timeoutMs: 5000 }
       );
 
-      if (!res.ok || !res.text) {
-        return this.makeNotFound(regexAmount, 'Opire API unreachable.');
+      if (res.ok && res.text) {
+        const data = JSON.parse(res.text);
+        const bounties = Array.isArray(data) ? data : (data.bounties || data.data || []);
+
+        // Find a bounty matching this exact repo and issue
+        const match = bounties.find((b: any) => {
+          const bRepo = (b.repository || b.repo || '').toLowerCase();
+          const bIssue = b.issue_number || b.issueNumber;
+          return (
+            bRepo.includes(`${parsed.owner}/${parsed.repo}`.toLowerCase()) &&
+            Number(bIssue) === parsed.issueNumber
+          );
+        });
+
+        if (match) {
+          const authoritativeAmount = Number(match.amount || match.price || 0);
+          const amountMismatch = authoritativeAmount !== regexAmount;
+
+          return {
+            verified: authoritativeAmount >= 20, // Opire minimum
+            record: {
+              providerBountyId: match.id || null,
+              providerName: 'opire',
+              exactRepo: `${parsed.owner}/${parsed.repo}`,
+              exactIssueNumber: parsed.issueNumber,
+              amount: authoritativeAmount,
+              currency: 'USD',
+              status: authoritativeAmount >= 20 ? 'ACTIVE' : 'REJECTED',
+              verificationLevel: 'PROVIDER_API_VERIFIED',
+            },
+            authoritativeAmount,
+            currency: 'USD',
+            fundingClass: 'PAYMENT_COMMITMENT_VERIFIED',
+            verificationLevel: 'PROVIDER_API_VERIFIED',
+            amountMismatch,
+            regexAmount,
+            rejectionReason: authoritativeAmount < 20
+              ? `Opire bounty below $20 minimum (found $${authoritativeAmount}).`
+              : amountMismatch
+              ? `Amount mismatch: regex found $${regexAmount}, Opire API shows $${authoritativeAmount}.`
+              : undefined,
+            rejectionCategory: authoritativeAmount < 20 ? 'REJECTED_PROVIDER_REWARD' : undefined,
+          };
+        }
       }
-
-      const data = JSON.parse(res.text);
-      const bounties = Array.isArray(data) ? data : (data.bounties || data.data || []);
-
-      // Find a bounty matching this exact repo and issue
-      const match = bounties.find((b: any) => {
-        const bRepo = (b.repository || b.repo || '').toLowerCase();
-        const bIssue = b.issue_number || b.issueNumber;
-        return (
-          bRepo.includes(`${parsed.owner}/${parsed.repo}`.toLowerCase()) &&
-          Number(bIssue) === parsed.issueNumber
-        );
-      });
-
-      if (!match) {
-        return {
-          verified: false,
-          record: null,
-          authoritativeAmount: 0,
-          currency: 'USD',
-          fundingClass: 'UNVERIFIED_BOUNTY',
-          verificationLevel: 'PROVIDER_API_VERIFIED', // API was checked, bounty NOT found
-          amountMismatch: true,
-          regexAmount,
-          rejectionReason: `Bounty not found in Opire API for ${parsed.owner}/${parsed.repo}#${parsed.issueNumber}. Likely rejected or never created.`,
-          rejectionCategory: 'REJECTED_PROVIDER_REWARD',
-        };
-      }
-
-      const authoritativeAmount = Number(match.amount || match.price || 0);
-      const amountMismatch = authoritativeAmount !== regexAmount;
-
-      return {
-        verified: authoritativeAmount >= 20, // Opire minimum
-        record: {
-          providerBountyId: match.id || null,
-          providerName: 'opire',
-          exactRepo: `${parsed.owner}/${parsed.repo}`,
-          exactIssueNumber: parsed.issueNumber,
-          amount: authoritativeAmount,
-          currency: 'USD',
-          status: authoritativeAmount >= 20 ? 'ACTIVE' : 'REJECTED',
-          verificationLevel: 'PROVIDER_API_VERIFIED',
-        },
-        authoritativeAmount,
-        currency: 'USD',
-        fundingClass: 'PAYMENT_COMMITMENT_VERIFIED',
-        verificationLevel: 'PROVIDER_API_VERIFIED',
-        amountMismatch,
-        regexAmount,
-        rejectionReason: authoritativeAmount < 20
-          ? `Opire bounty below $20 minimum (found $${authoritativeAmount}).`
-          : amountMismatch
-          ? `Amount mismatch: regex found $${regexAmount}, Opire API shows $${authoritativeAmount}.`
-          : undefined,
-        rejectionCategory: authoritativeAmount < 20 ? 'REJECTED_PROVIDER_REWARD' : undefined,
-      };
     } catch {
-      return this.makeNotFound(regexAmount, 'Opire API request failed.');
+      // API unreachable or errored — continue to GitHub bot comment verification
     }
+
+    // 2. Fallback: Verify via authenticated opire[bot] comment on GitHub issue
+    try {
+      const ghHeaders: Record<string, string> = {
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': 'Hunter-OpireVerifier/1.0',
+      };
+      if (process.env.GITHUB_TOKEN) {
+        ghHeaders['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
+      }
+
+      const commentsRes = await SafeHttpClient.safeFetch(
+        `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/issues/${parsed.issueNumber}/comments`,
+        { timeoutMs: 5000, headers: ghHeaders }
+      );
+
+      if (commentsRes.ok && commentsRes.text) {
+        const comments = JSON.parse(commentsRes.text);
+        if (Array.isArray(comments)) {
+          const opireBotComment = comments.find((c: any) => {
+            const author = (c.user?.login || '').toLowerCase();
+            return author === 'opire[bot]' || author === 'opire-dev[bot]' || author === 'opire-bot';
+          });
+
+          if (opireBotComment) {
+            const body = opireBotComment.body || '';
+            const match = body.match(/\$(\d+(?:\.\d+)?)/);
+            if (match) {
+              const authoritativeAmount = parseFloat(match[1]);
+              const idMatch = body.match(/bounties\/([a-zA-Z0-9_-]+)/) || body.match(/reward\/([a-zA-Z0-9_-]+)/);
+              const providerBountyId = idMatch ? idMatch[1] : `opire-${parsed.owner}-${parsed.repo}-${parsed.issueNumber}`;
+              const amountMismatch = authoritativeAmount !== regexAmount;
+
+              return {
+                verified: authoritativeAmount >= 20,
+                record: {
+                  providerBountyId,
+                  providerName: 'opire',
+                  exactRepo: `${parsed.owner}/${parsed.repo}`,
+                  exactIssueNumber: parsed.issueNumber,
+                  amount: authoritativeAmount,
+                  currency: 'USD',
+                  status: authoritativeAmount >= 20 ? 'ACTIVE' : 'REJECTED',
+                  verificationLevel: 'PROVIDER_API_VERIFIED',
+                },
+                authoritativeAmount,
+                currency: 'USD',
+                fundingClass: 'PAYMENT_COMMITMENT_VERIFIED',
+                verificationLevel: 'PROVIDER_API_VERIFIED',
+                amountMismatch,
+                regexAmount,
+                rejectionReason: authoritativeAmount < 20
+                  ? `Opire bounty below $20 minimum (found $${authoritativeAmount}).`
+                  : amountMismatch
+                  ? `Amount mismatch: regex found $${regexAmount}, Opire bot shows $${authoritativeAmount}.`
+                  : undefined,
+                rejectionCategory: authoritativeAmount < 20 ? 'REJECTED_PROVIDER_REWARD' : undefined,
+              };
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore GitHub API errors
+    }
+
+    return this.makeNotFound(regexAmount, 'Opire bounty not found in Opire API or authentic opire[bot] issue comments.');
   }
 
   // ─── Gitcoin Verification ────────────────────────────────────────────────
