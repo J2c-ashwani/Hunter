@@ -88,6 +88,7 @@ export class ClaimProtocolGate {
 
   private static checkOpireClaim(): ClaimProtocolRequirements {
     const hasOpireAccount = Boolean(process.env.OPIRE_ACCOUNT_LINKED === 'true');
+    const opireAuthorized = process.env.OPIRE_AUTOMATION_AUTHORIZED !== 'false';
     return {
       claimRequired: true,
       claimMethod: '/claim (in PR)',
@@ -96,9 +97,11 @@ export class ClaimProtocolGate {
       needsVideoDemo: false,
       needsProviderAccount: true,
       providerAccountExists: hasOpireAccount,
-      claimExecutable: hasOpireAccount,
+      claimExecutable: hasOpireAccount && opireAuthorized,
       blockerReason: !hasOpireAccount
         ? 'No Opire account linked (OPIRE_ACCOUNT_LINKED). Cannot claim rewards.'
+        : !opireAuthorized
+        ? 'Opire automation disabled (OPIRE_AUTOMATION_AUTHORIZED=false).'
         : undefined,
     };
   }
