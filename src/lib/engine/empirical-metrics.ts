@@ -96,4 +96,91 @@ export class EmpiricalMetricsEngine {
       },
     };
   }
+
+  /**
+   * Calculates the 11-stage opportunity lifecycle funnel:
+   * DISCOVERED → MONEY_VERIFIED → QUALIFIED → READY → SOLVING → PATCH_VERIFIED
+   * → PR_CREATED → CLAIM_RECOGNIZED → MERGED → PAYOUT_APPROVED → BANK_RECEIVED
+   */
+  public static async getOpportunityLifecycleFunnel(): Promise<{
+    funnel: Array<{ stage: string; count: number; conversionPct: number }>;
+    leakStage: string;
+  }> {
+    const db = getDb();
+
+    const discovered = (await db.queryOne('SELECT COUNT(*) as count FROM opportunities'))?.count || 0;
+    const moneyVerified = (await db.queryOne(`
+      SELECT COUNT(*) as count FROM opportunities
+      WHERE funding_class IN ('PREFUNDED_VERIFIED', 'PAYMENT_COMMITMENT_VERIFIED', 'GITCOIN_TASK')
+         OR reward_amount > 0
+    `))?.count || 0;
+    const qualified = (await db.queryOne(`
+      SELECT COUNT(*) as count FROM opportunities
+      WHERE automation_status = 'AUTOMATION_ALLOWED'
+    `))?.count || 0;
+    const ready = (await db.queryOne(`
+      SELECT COUNT(*) as count FROM opportunities
+      WHERE status = 'READY'
+    `))?.count || 0;
+    const solving = (await db.queryOne(`
+      SELECT COUNT(*) as count FROM opportunities
+      WHERE status IN ('SOLVING', 'EXECUTING')
+    `))?.count || 0;
+    const patchVerified = (await db.queryOne(`
+      SELECT COUNT(*) as count FROM opportunities
+      WHERE status = 'PATCH_VERIFIED'
+    `))?.count || 0;
+    const prCreated = (await db.queryOne(`
+      SELECT COUNT(*) as count FROM opportunity_claims
+      WHERE github_pr_number IS NOT NULL
+    `))?.count || 0;
+    const claimRecognized = (await db.queryOne(`
+      SELECT COUNT(*) as count FROM opportunity_claims
+      WHERE execution_status = 'SUBMITTED'
+    `))?.count || 0;
+    const merged = (await db.queryOne(`
+      SELECT COUNT(*) as count FROM opportunity_claims
+      WHERE execution_status = 'MERGED'
+    `))?.count || 0;
+    const payoutApproved = (await db.queryOne(`
+      SELECT COUNT(*) as count FROM opportunity_claims
+      WHERE reconciliation_status = 'PENDING_PAYOUT'
+    `))?.count || 0;
+    const bankReceived = (await db.queryOne(`
+      SELECT COUNT(*) as count FROM financial_ledger
+      WHERE bucket = 'RECEIVED_CONFIRMED'
+    `))?.count || 0;
+
+    const rawStages = [
+      { stage: 'DISCOVERED', count: Number(discovered) },
+      { stage: 'MONEY_VERIFIED', count: Number(moneyVerified) },
+      { stage: 'QUALIFIED', count: Number(qualified) },
+      { stage: 'READY', count: Number(ready) },
+      { stage: 'SOLVING', count: Number(solving) },
+      { stage: 'PATCH_VERIFIED', count: Number(patchVerified) },
+      { stage: 'PR_CREATED', count: Number(prCreated) },
+      { stage: 'CLAIM_RECOGNIZED', count: Number(claimRecognized) },
+      { stage: 'MERGED', count: Number(merged) },
+      { stage: 'PAYOUT_APPROVED', count: Number(payoutApproved) },
+      { stage: 'BANK_RECEIVED', count: Number(bankReceived) },
+    ];
+
+    let maxLeak = 0;
+    let leakStage = 'NONE';
+    const funnel = rawStages.map((step, idx) => {
+      if (idx === 0) {
+        return { ...step, conversionPct: 100.0 };
+      }
+      const prevCount = rawStages[idx - 1].count;
+      const conv = prevCount > 0 ? Number(((step.count / prevCount) * 100).toFixed(1)) : 0.0;
+      const dropOff = prevCount - step.count;
+      if (dropOff > maxLeak) {
+        maxLeak = dropOff;
+        leakStage = `${rawStages[idx - 1].stage} -> ${step.stage}`;
+      }
+      return { ...step, conversionPct: conv };
+    });
+
+    return { funnel, leakStage };
+  }
 }
