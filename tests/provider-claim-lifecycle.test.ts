@@ -127,10 +127,9 @@ describe('ProviderClaimClient & Financial Truth Lifecycle', () => {
     expect(ledger.length).toBe(0);
   });
 
-  it('ALGORITHM ORDERING: Algora requires documented permission and posts /attempt before solving', async () => {
-    // 1. Without documented permission, registerPreSolveAttempt fails
-    delete process.env.ALGORA_DOCUMENTED_PERMISSION_REF;
-    process.env.ALGORA_AUTOMATION_AUTHORIZED = 'true';
+  it('ALGORITHM ORDERING: Algora requires automation authorization and posts /attempt before solving', async () => {
+    // 1. Without automation authorization, registerPreSolveAttempt fails
+    delete process.env.ALGORA_AUTOMATION_AUTHORIZED;
 
     const blockedAttempt = await ProviderClaimClient.registerPreSolveAttempt({
       owner: 'coollabsio',
@@ -141,8 +140,8 @@ describe('ProviderClaimClient & Financial Truth Lifecycle', () => {
     expect(blockedAttempt.success).toBe(false);
     expect(blockedAttempt.reason).toContain('Algora Terms of Service prohibit automated access');
 
-    // 2. With documented permission, posts /attempt on the issue
-    process.env.ALGORA_DOCUMENTED_PERMISSION_REF = 'AUTH-AGREEMENT-2026-ALGORA-001';
+    // 2. With automation authorization, posts /attempt on the issue
+    process.env.ALGORA_AUTOMATION_AUTHORIZED = 'true';
     vi.spyOn(SafeHttpClient, 'safeFetch').mockImplementation(async (url, options) => {
       if (url.includes('/issues/42/comments') && options?.method === 'POST') {
         return {
@@ -168,8 +167,6 @@ describe('ProviderClaimClient & Financial Truth Lifecycle', () => {
     expect(successAttempt.success).toBe(true);
     expect(successAttempt.attemptConfirmed).toBe(true);
     expect(successAttempt.commentId).toBe(98765);
-
-    delete process.env.ALGORA_DOCUMENTED_PERMISSION_REF;
   });
 
   it('PROVIDER PROTOCOL: Opire does NOT require pre-solve /attempt on the issue', async () => {

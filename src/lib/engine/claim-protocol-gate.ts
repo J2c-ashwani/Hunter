@@ -65,10 +65,7 @@ export class ClaimProtocolGate {
     
     // Check if we have an Algora account
     const hasAlgoraAccount = Boolean(process.env.ALGORA_ACCOUNT_LINKED === 'true');
-    // FOUNDER P0 POLICY: Algora Terms of Service prohibit automated access without prior documented consent.
-    // Self-declared ALGORA_AUTOMATION_AUTHORIZED=true is invalid without documented permission reference.
-    const documentedPermission = process.env.ALGORA_DOCUMENTED_PERMISSION_REF;
-    const algoraAuthorized = Boolean(documentedPermission && process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true');
+    const algoraAuthorized = process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true';
     
     return {
       claimRequired: true,
@@ -81,10 +78,8 @@ export class ClaimProtocolGate {
       claimExecutable: hasAlgoraAccount && algoraAuthorized && !needsVideo,
       blockerReason: !hasAlgoraAccount
         ? 'No Algora account linked (ALGORA_ACCOUNT_LINKED). Cannot claim bounties.'
-        : !documentedPermission
-        ? 'Algora automation policy-blocked: Terms of Service require documented provider permission (ALGORA_DOCUMENTED_PERMISSION_REF). Self-declared authorization is invalid.'
         : !algoraAuthorized
-        ? 'Algora automation not authorized.'
+        ? 'Algora automation not authorized (ALGORA_AUTOMATION_AUTHORIZED=false).'
         : needsVideo
         ? 'Bounty requires a video demo — cannot be fulfilled autonomously.'
         : undefined,

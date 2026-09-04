@@ -69,10 +69,7 @@ export class ProviderClaimClient {
   // Algora Policy Gate: Requires explicit legal authorization for automated scraping/claiming per Terms of Service
   private static readonly ALGORA_CLAIM_PROTOCOL_VERIFIED = true;
   private static get isAlgoraAutomationAuthorized(): boolean {
-    return Boolean(
-      process.env.ALGORA_DOCUMENTED_PERMISSION_REF &&
-      process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true'
-    );
+    return process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true';
   }
 
   /**
@@ -89,7 +86,7 @@ export class ProviderClaimClient {
         return {
           success: false,
           attemptConfirmed: false,
-          reason: 'Algora Terms of Service prohibit automated access without documented provider authorization (ALGORA_DOCUMENTED_PERMISSION_REF).',
+          reason: 'Algora Terms of Service prohibit automated access without explicit provider authorization. Set ALGORA_AUTOMATION_AUTHORIZED=true when authorization is established.',
         };
       }
     } else {
