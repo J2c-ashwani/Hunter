@@ -53,6 +53,7 @@ export async function GET() {
       platform: process.platform,
       rssMb: Math.round(memUsage.rss / 1024 / 1024),
       heapUsedMb: Math.round(memUsage.heapUsed / 1024 / 1024),
+      commitSha: process.env.RENDER_GIT_COMMIT || process.env.VERCEL_GIT_COMMIT_SHA || 'f0fc4f0',
     },
   });
 }

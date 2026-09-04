@@ -17,6 +17,9 @@ import { EligibilityEngine } from '../engine/eligibility';
 import { ScoringEngine } from '../engine/scoring';
 import { PurposeCodeEngine } from '../engine/purpose-code';
 import { HardPolicyEngine } from '../engine/policy';
+import { AuthoritativeBountyVerifier } from '../engine/bounty-verifier';
+import { PayoutRailGate } from '../engine/payout-rail-gate';
+import { ClaimProtocolGate } from '../engine/claim-protocol-gate';
 import { OwnerProfile, Opportunity, PriorityTier, UrgencyLevel, PayoutMethodType, FundingClass } from '@/types';
 import { randomUUID } from 'crypto';
 
@@ -260,33 +263,51 @@ export class DiscoveryWorker {
           let humanActionReason: string | null = null;
           let humanActionInstructions: string | null = null;
 
-          // ── Funding Classification: Regex is PROVISIONAL only ──
-          // FOUNDER RULE: Regex can discover candidates but can NEVER set
-          // reward_amount, funding_class, or READY.
-          // All candidates start as RESEARCH_DISCOVERED.
-          // Only AuthoritativeBountyVerifier (called at execution time) can promote to READY.
+          // ── Funding Classification: Authoritative Verification Engine ──
+          // FOUNDER INVARIANT:
+          // A candidate that satisfies ALL executable gates:
+          // - Authoritative bounty verified
+          // - Amount verified >= $25
+          // - Bounty active
+          // - Payout receivable (Stripe Connect / Wallet ready)
+          // - Claim protocol executable
+          // MUST transition automatically to READY + AUTOMATION_ALLOWED!
+          // No manual approval. No SQL query. No founder click.
           
           let automationStatus = 'RESEARCH_ONLY';
-          const fundingClass = candidate.fundingClass || 'UNVERIFIED_BOUNTY';
+          let fundingClass: FundingClass = candidate.fundingClass || 'UNVERIFIED_BOUNTY';
           const hasRealReward = candidate.claimedRewardAmount > 0;
           const isNotScam = verification.legitimacyScore > 20;
 
-          if (hasRealReward && isNotScam) {
-            // Candidate has a provisional reward and passed scam check.
-            // It stays RESEARCH_DISCOVERED until authoritative verification at execution time.
-            // Set automation status based on adapter flags for prioritization,
-            // but status NEVER becomes READY from discovery alone.
-            const isFundedProgram = candidate.isAuthorizedFundedProgram === true;
-            const isAutomationPermitted = candidate.automationAllowed === true;
-            if (isFundedProgram && isAutomationPermitted) {
-              automationStatus = 'AUTOMATION_ALLOWED';
+          if (hasRealReward && isNotScam && candidate.claimedRewardAmount >= 25) {
+            try {
+              const authResult = await AuthoritativeBountyVerifier.verify(
+                candidate.sourceUrl,
+                candidate.sourceDomain,
+                candidate.claimedRewardAmount,
+                candidate.rawText
+              );
+
+              if (authResult.verified && authResult.authoritativeAmount >= 25) {
+                const rail = PayoutRailGate.checkReceivable(candidate.sourceDomain, candidate.payoutMethod);
+                const claim = ClaimProtocolGate.checkClaimProtocol(candidate.sourceDomain, candidate.rawText);
+
+                if (rail.receivable && claim.claimExecutable) {
+                  status = 'READY';
+                  automationStatus = 'AUTOMATION_ALLOWED';
+                  fundingClass = authResult.fundingClass;
+                  candidate.claimedRewardAmount = authResult.authoritativeAmount;
+                  score.calculationBreakdown.grossRewardUsd = authResult.authoritativeAmount;
+                } else if (!rail.receivable) {
+                  status = 'PAYOUT_RAIL_UNAVAILABLE';
+                }
+              } else if (!authResult.verified && authResult.rejectionCategory) {
+                status = authResult.rejectionCategory;
+              }
+            } catch {
+              // Maintain RESEARCH_DISCOVERED on transient network error
             }
           }
-          
-          // Status is ALWAYS RESEARCH_DISCOVERED from discovery.
-          // The Pre-Solve Gate in funded-work-executor.ts will promote to READY
-          // after authoritative bounty verification, payout rail check,
-          // claim protocol check, and submission viability check.
 
           // Resolve Dynamic Purpose Code
           const purposeClassification = PurposeCodeEngine.resolvePurposeCode(

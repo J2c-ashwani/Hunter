@@ -13,6 +13,8 @@ export interface RepoAnalysisResult {
   buildCommand?: { cmd: string; args: string[] };
   lintCommand?: { cmd: string; args: string[] };
   typecheckCommand?: { cmd: string; args: string[] };
+  toolchainAvailable: boolean;
+  missingToolchainMessage?: string;
   hasContributingGuide: boolean;
   contributingGuideSnippet?: string;
   hasDcoRequirement: boolean;
@@ -21,6 +23,21 @@ export interface RepoAnalysisResult {
 }
 
 export class RepositoryAnalyzer {
+  /**
+   * Check if an executable command is available in the current environment PATH
+   */
+  public static isToolchainAvailable(cmd: string): boolean {
+    // If cmd is git, npm, node - we know they exist
+    if (['git', 'npm', 'node'].includes(cmd)) return true;
+    try {
+      const { execSync } = require('child_process');
+      execSync(`command -v ${cmd}`, { stdio: 'ignore' });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Analyzes an unpacked repository directory to identify toolchains, test runners, and contribution rules.
    */
@@ -146,6 +163,13 @@ export class RepositoryAnalyzer {
       }
     }
 
+    // Check toolchain availability
+    const requiredBinary = testCommand.cmd;
+    const toolchainAvailable = this.isToolchainAvailable(requiredBinary);
+    const missingToolchainMessage = !toolchainAvailable
+      ? `Required toolchain binary '${requiredBinary}' is not installed for ${runtime} ecosystem.`
+      : undefined;
+
     return {
       runtime,
       packageManager,
@@ -153,6 +177,8 @@ export class RepositoryAnalyzer {
       buildCommand,
       lintCommand,
       typecheckCommand,
+      toolchainAvailable,
+      missingToolchainMessage,
       hasContributingGuide,
       contributingGuideSnippet,
       hasDcoRequirement,

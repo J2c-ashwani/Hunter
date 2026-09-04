@@ -63,4 +63,14 @@ describe('Diff Safety & Circuit Breaker Tests', () => {
     expect(report.circuitBreakerTripped).toBe(true);
     expect(report.circuitBreakerReason).toContain('Diff exceeds line limit');
   });
+
+  it('should reject changes that contain dummy assertions like expect(true).toBe(true)', async () => {
+    // Add dummy assertion test
+    fs.writeFileSync(path.join(testWorkspace, 'dummy.test.ts'), 'test("noop", () => { expect(true).toBe(true); });');
+    const report = await DiffSafetyAuditor.auditDiff(testWorkspace);
+
+    expect(report.passed).toBe(false);
+    expect(report.circuitBreakerTripped).toBe(true);
+    expect(report.circuitBreakerReason).toContain('Dummy placeholder assertion detected');
+  });
 });

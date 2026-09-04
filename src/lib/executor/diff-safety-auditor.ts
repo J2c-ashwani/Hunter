@@ -39,6 +39,14 @@ export class DiffSafetyAuditor {
     /postgres:\/\/[^:]+:[^@]+@/,
   ];
 
+  private static readonly DUMMY_ASSERTION_PATTERNS = [
+    /expect\(\s*true\s*\)\.to(?:Be|Equal)\(\s*true\s*\)/i,
+    /expect\(\s*1\s*\)\.to(?:Be|Equal)\(\s*1\s*\)/i,
+    /assert\s+(?:True|1\s*==\s*1)\b/,
+    /assert\.strictEqual\(\s*(?:true|1)\s*,\s*(?:true|1)\s*\)/i,
+    /assertEquals\(\s*(?:true|1)\s*,\s*(?:true|1)\s*\)/i,
+  ];
+
   /**
    * Audits the git diff of a workspace against safety circuit breakers.
    */
@@ -100,6 +108,15 @@ export class DiffSafetyAuditor {
       }
     }
 
+    // 5.5 Check for dummy placeholder assertions
+    let dummyAssertionFound = false;
+    for (const pattern of this.DUMMY_ASSERTION_PATTERNS) {
+      if (pattern.test(diffText)) {
+        dummyAssertionFound = true;
+        break;
+      }
+    }
+
     // 6. Evaluate circuit breakers
     let circuitBreakerTripped = false;
     let circuitBreakerReason: string | undefined;
@@ -116,6 +133,9 @@ export class DiffSafetyAuditor {
     } else if (sensitiveMatches.length > 0) {
       circuitBreakerTripped = true;
       circuitBreakerReason = `Potential secret leakage detected in diff: [${sensitiveMatches.join(', ')}].`;
+    } else if (dummyAssertionFound) {
+      circuitBreakerTripped = true;
+      circuitBreakerReason = 'Dummy placeholder assertion detected in diff (e.g. expect(true).toBe(true)). Meaningless test patches are prohibited.';
     } else if (totalLinesChanged === 0) {
       circuitBreakerTripped = true;
       circuitBreakerReason = 'Zero lines modified. Patch is empty.';
@@ -202,6 +222,15 @@ export class DiffSafetyAuditor {
       }
     }
 
+    // 6.5 Check for dummy placeholder assertions in cumulative diff
+    let dummyAssertionFound = false;
+    for (const pattern of this.DUMMY_ASSERTION_PATTERNS) {
+      if (pattern.test(diffText)) {
+        dummyAssertionFound = true;
+        break;
+      }
+    }
+
     // 7. Evaluate cumulative circuit breakers
     let circuitBreakerTripped = false;
     let circuitBreakerReason: string | undefined;
@@ -218,6 +247,9 @@ export class DiffSafetyAuditor {
     } else if (sensitiveMatches.length > 0) {
       circuitBreakerTripped = true;
       circuitBreakerReason = `Potential secret leakage detected in cumulative diff: [${sensitiveMatches.join(', ')}].`;
+    } else if (dummyAssertionFound) {
+      circuitBreakerTripped = true;
+      circuitBreakerReason = 'Dummy placeholder assertion detected in cumulative diff (e.g. expect(true).toBe(true)). Meaningless test patches are prohibited.';
     } else if (totalLinesChanged === 0) {
       circuitBreakerTripped = true;
       circuitBreakerReason = 'Zero lines modified across cumulative PR.';

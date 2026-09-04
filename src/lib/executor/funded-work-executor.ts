@@ -262,6 +262,15 @@ export class FundedWorkExecutor {
 
       // 7. Analyze Repository Stack & Toolchains
       const repoAnalysis = RepositoryAnalyzer.analyzeRepository(workspaceDir);
+      if (!repoAnalysis.toolchainAvailable) {
+        console.warn(`[TOOLCHAIN GUARD] ${repoAnalysis.missingToolchainMessage}. Skipping execution without burning AI tokens.`);
+        return {
+          success: false,
+          stageReached: 'REPO_ANALYZED',
+          error: repoAnalysis.missingToolchainMessage || `Toolchain '${repoAnalysis.testCommand.cmd}' not available.`,
+          durationMs: Date.now() - startTime,
+        };
+      }
 
       // 8. Run Baseline Tests
       const baseline = await TestRunner.runBaseline(workspaceDir, repoAnalysis.testCommand);

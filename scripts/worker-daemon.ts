@@ -29,6 +29,7 @@ import { PayoutMonitorWorker } from '../src/lib/workers/payout-monitor';
 import { QueueResilienceManager } from '../src/lib/workers/queue-resilience';
 import { PostPRWorker } from '../src/lib/executor/post-pr-worker';
 import { PayoutReconciler } from '../src/lib/executor/payout-reconciler';
+import { PreSolveGate } from '../src/lib/engine/pre-solve-gate';
 import { getDb, closeDb } from '../src/lib/db';
 
 console.log('================================================================');
@@ -104,6 +105,82 @@ async function executeDaemonCycle() {
       console.log(`[Daemon] -> Discovered: ${discovery.discoveredCount} | Verified Legitimate: ${discovery.verifiedCount} | Scams Blocked: ${discovery.scamsRejectedCount}`);
     } else {
       console.log('[Daemon] 3. Research disabled. Skipping discovery.');
+    }
+
+    // ── P1.5: QUALIFICATION & GATE EVALUATION ────────────────────────
+    // Authoritatively evaluate unpromoted RESEARCH_DISCOVERED opportunities
+    // using the 4 Pre-Solve Hard Gates.
+    // If ALL gates pass: automatically promote to READY + AUTOMATION_ALLOWED!
+    // No manual approval. No SQL query. No founder click.
+    const candidatesToQualify = await db.query(`
+      SELECT id, title, source_url, source_domain, reward_amount, reward_currency,
+             payout_method, estimated_time_seconds, legitimacy_score,
+             eligibility_score, payout_certainty, risk_score, funding_class,
+             description, status_reason
+      FROM opportunities
+      WHERE status = 'RESEARCH_DISCOVERED'
+        AND reward_amount >= 25
+      ORDER BY priority_score DESC
+      LIMIT 10
+    `) as any[];
+
+    if (candidatesToQualify.length > 0) {
+      console.log(`[Daemon] 3.5. [P1.5] Qualifying ${candidatesToQualify.length} research candidate(s) against 4 Pre-Solve Gates...`);
+      for (const cand of candidatesToQualify) {
+        const evalResult = await PreSolveGate.evaluate({
+          id: cand.id,
+          source_url: cand.source_url,
+          source_domain: cand.source_domain,
+          reward_amount: cand.reward_amount,
+          reward_currency: cand.reward_currency || 'USD',
+          payout_method: cand.payout_method,
+          estimated_time_seconds: cand.estimated_time_seconds || 3600,
+          legitimacy_score: cand.legitimacy_score || 70,
+          eligibility_score: cand.eligibility_score || 80,
+          payout_certainty: cand.payout_certainty || 70,
+          risk_score: cand.risk_score || 20,
+          funding_class: cand.funding_class || 'UNVERIFIED_BOUNTY',
+          description: cand.description || cand.status_reason || '',
+        });
+
+        if (evalResult.spendAI) {
+          console.log(`[Daemon]    ✓ ALL GATES PASSED! Auto-promoting to READY: ${cand.id} ($${evalResult.authoritativeAmount} USD)`);
+          await db.execute(`
+            UPDATE opportunities
+            SET status = 'READY',
+                automation_status = 'AUTOMATION_ALLOWED',
+                reward_amount = ?,
+                reward_currency = ?,
+                funding_class = ?,
+                status_reason = 'Verified: All 4 pre-solve gates passed authoritatively.',
+                updated_at = ?
+            WHERE id = ?
+          `, [
+            evalResult.authoritativeAmount,
+            evalResult.authoritativeCurrency,
+            evalResult.bountyResult?.fundingClass || cand.funding_class,
+            now,
+            cand.id
+          ]);
+        } else {
+          if (!evalResult.checklist.realBountyActive && evalResult.bountyResult?.rejectionCategory) {
+            console.log(`[Daemon]    ✗ Voiding false positive ${cand.id}: ${evalResult.bountyResult.rejectionCategory}`);
+            await db.execute(`
+              UPDATE opportunities SET status = ?, status_reason = ?, reward_amount = 0, updated_at = ? WHERE id = ?
+            `, [evalResult.bountyResult.rejectionCategory, evalResult.blockers.join('; '), now, cand.id]);
+          } else if (!evalResult.checklist.payoutRailReady) {
+            console.log(`[Daemon]    ✗ Payout rail blocked for ${cand.id}: ${evalResult.blockers[0]}`);
+            await db.execute(`
+              UPDATE opportunities SET status = 'PAYOUT_RAIL_UNAVAILABLE', status_reason = ?, updated_at = ? WHERE id = ?
+            `, [evalResult.blockers.join('; '), now, cand.id]);
+          } else if (!evalResult.checklist.amountAboveMinimum) {
+            console.log(`[Daemon]    ✗ Below minimum for ${cand.id}: $${evalResult.authoritativeAmount}`);
+            await db.execute(`
+              UPDATE opportunities SET status = 'AMOUNT_MISMATCH', status_reason = ?, reward_amount = ?, updated_at = ? WHERE id = ?
+            `, [evalResult.blockers.join('; '), evalResult.authoritativeAmount, now, cand.id]);
+          }
+        }
+      }
     }
 
     // ── P2: AUTONOMOUS EXECUTION — execute by Expected Cash/Min rank ──
