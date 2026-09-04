@@ -404,4 +404,5 @@ export interface DiffAuditReport {
   sensitivePatternsMatched: string[];
   circuitBreakerTripped: boolean;
   circuitBreakerReason?: string;
+  diffText?: string;
 }

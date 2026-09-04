@@ -69,12 +69,17 @@ export class ProviderClaimClient {
   // Algora Policy Gate: Requires explicit legal authorization for automated scraping/claiming per Terms of Service
   private static readonly ALGORA_CLAIM_PROTOCOL_VERIFIED = true;
   private static get isAlgoraAutomationAuthorized(): boolean {
-    return process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true';
+    const hasDocumentedPermission = Boolean(
+      process.env.ALGORA_DOCUMENTED_PERMISSION_REF &&
+      process.env.ALGORA_DOCUMENTED_PERMISSION_REF.trim().length > 0
+    );
+    return process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true' && hasDocumentedPermission;
   }
 
   /**
    * Registers pre-solve attempt on issue (required by Algora: /attempt before work).
    * Verified Algora bounty → /attempt on issue → confirm accepted → THEN solving.
+   * CEO RULE: Existing /attempt counts ONLY if comment.author == authenticated Hunter identity.
    */
   public static async registerPreSolveAttempt(
     options: PreSolveAttemptOptions
@@ -86,7 +91,7 @@ export class ProviderClaimClient {
         return {
           success: false,
           attemptConfirmed: false,
-          reason: 'Algora Terms of Service prohibit automated access without explicit provider authorization. Set ALGORA_AUTOMATION_AUTHORIZED=true when authorization is established.',
+          reason: 'Algora Terms of Service prohibit automated access without documented provider permission. Set ALGORA_DOCUMENTED_PERMISSION_REF with verified permission reference.',
         };
       }
     } else {
@@ -115,14 +120,29 @@ export class ProviderClaimClient {
     };
 
     try {
+      // 0. Discover authenticated user identity
+      let authUser = process.env.GITHUB_USER;
+      if (!authUser) {
+        const userRes = await SafeHttpClient.safeFetch('https://api.github.com/user', { headers, timeoutMs: 5000 });
+        if (userRes.ok && userRes.text) {
+          try {
+            authUser = JSON.parse(userRes.text)?.login;
+          } catch {
+            // Ignore parse error
+          }
+        }
+      }
+
       const commentsUrl = `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}/comments`;
 
-      // 1. Check existing comments on the issue for /attempt
+      // 1. Check existing comments on the issue — STRICTLY scoped to authenticated user
       const existingRes = await SafeHttpClient.safeFetch(commentsUrl, { headers, timeoutMs: 8000 });
       if (existingRes.ok && existingRes.text) {
         const comments = JSON.parse(existingRes.text);
         if (Array.isArray(comments)) {
           const ourAttempt = comments.find((c: any) =>
+            authUser &&
+            c.user?.login?.toLowerCase() === authUser.toLowerCase() &&
             (c.body || '').trim().toLowerCase().startsWith('/attempt')
           );
           if (ourAttempt) {
@@ -131,7 +151,7 @@ export class ProviderClaimClient {
               attemptConfirmed: true,
               commentId: ourAttempt.id,
               commentUrl: ourAttempt.html_url,
-              reason: `Pre-solve /attempt already registered (Comment ID: ${ourAttempt.id}).`,
+              reason: `Pre-solve /attempt already registered by @${authUser} (Comment ID: ${ourAttempt.id}).`,
             };
           }
         }

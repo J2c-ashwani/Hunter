@@ -23,6 +23,7 @@ import { HardPolicyEngine } from '../engine/policy';
 import { ScoringEngine } from '../engine/scoring';
 import { LifecycleTelemetryEngine } from '../engine/telemetry';
 import { PreSolveGate } from '../engine/pre-solve-gate';
+import { AcceptanceCriteriaGate } from '../engine/acceptance-criteria-gate';
 import { Opportunity, PullRequestProof } from '@/types';
 
 export interface ExecutorRunOptions {
@@ -217,8 +218,14 @@ export class FundedWorkExecutor {
         let rejectionStatus = 'RESEARCH_DISCOVERED';
         if (!preSolveResult.checklist.realBountyActive) {
           rejectionStatus = preSolveResult.bountyResult?.rejectionCategory || 'FALSE_POSITIVE_BOUNTY';
+        } else if (!preSolveResult.checklist.paymentScopeConfirmed) {
+          rejectionStatus = 'PAYMENT_SCOPE_UNCONFIRMED';
         } else if (!preSolveResult.checklist.payoutRailReady) {
           rejectionStatus = 'PAYOUT_RAIL_UNAVAILABLE';
+        } else if (!preSolveResult.checklist.competitionAcceptable || !preSolveResult.checklist.taskNotAlreadySolved) {
+          rejectionStatus = 'COMPETITION_BLOCKED';
+        } else if (!preSolveResult.checklist.acceptanceCriteriaFeasible) {
+          rejectionStatus = 'NON_CODE_DELIVERABLE_BLOCKED';
         }
         
         await db.execute(
@@ -468,6 +475,35 @@ export class FundedWorkExecutor {
           error: 'Issue state changed upstream immediately before PR submission.',
           durationMs: Date.now() - startTime,
         };
+      }
+
+      // 15.6 POST-SOLVE ACCEPTANCE CRITERIA PROOF GATE (STAGE 2)
+      // CEO MANDATORY INVARIANT:
+      // Before PR creation, verify every explicit task requirement is satisfied in workspace/diff;
+      // otherwise PR_CREATE = blocked.
+      if (preSolveResult.feasibilityResult) {
+        const postSolveProof = AcceptanceCriteriaGate.verifyPostSolveDeliverables({
+          workspaceDir,
+          preSolveFeasibility: preSolveResult.feasibilityResult,
+          gitDiffText: diffAudit.diffText || '',
+          modifiedFiles: diffAudit.filesModified || [],
+        });
+
+        if (!postSolveProof.passed) {
+          console.warn(`[ACCEPTANCE CRITERIA GATE] BLOCKED PR creation for ${opp.id}: ${postSolveProof.blockerReason}`);
+          await db.execute("UPDATE opportunities SET status = 'EXECUTION_FAILED', status_reason = ?, updated_at = ? WHERE id = ?", [
+            postSolveProof.blockerReason || 'Acceptance criteria verification failed',
+            now,
+            opp.id,
+          ]);
+          return {
+            success: false,
+            stageReached: 'ACCEPTANCE_CRITERIA_GATE',
+            error: postSolveProof.blockerReason,
+            durationMs: Date.now() - startTime,
+          };
+        }
+        console.log(`[ACCEPTANCE CRITERIA GATE] ✓ All required acceptance criteria verified: ${postSolveProof.satisfiedCriteria.join(', ')}`);
       }
 
       // 16. Transition Status -> PUSHING

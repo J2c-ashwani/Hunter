@@ -153,6 +153,7 @@ export class DiffSafetyAuditor {
       sensitivePatternsMatched: sensitiveMatches,
       circuitBreakerTripped,
       circuitBreakerReason,
+      diffText,
     };
   }
 

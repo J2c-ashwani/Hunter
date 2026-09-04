@@ -30,6 +30,7 @@ import { QueueResilienceManager } from '../src/lib/workers/queue-resilience';
 import { PostPRWorker } from '../src/lib/executor/post-pr-worker';
 import { PayoutReconciler } from '../src/lib/executor/payout-reconciler';
 import { PreSolveGate } from '../src/lib/engine/pre-solve-gate';
+import { ProviderReadinessMonitor } from '../src/lib/engine/provider-readiness-monitor';
 import { getDb, closeDb } from '../src/lib/db';
 
 console.log('================================================================');
@@ -39,6 +40,9 @@ console.log('  Primary Path: DISCOVER -> 10-GATE VERIFY -> AUTO-EXECUTE -> AUTO-
 console.log('  Zero-Cash Hard Policy: ACTIVE ($0 Authorized Spending)');
 console.log('  Settlement Truth: CONFIRMED_RECEIVED only upon verified rail deposit');
 console.log('================================================================');
+
+// Startup Provider Readiness Check (ACTIVE_EXECUTABLE_REVENUE_PROVIDERS >= 1)
+ProviderReadinessMonitor.printDashboard();
 
 const discoveryWorker = new DiscoveryWorker();
 const executionWorker = new ExecutionWorker();
@@ -187,15 +191,19 @@ async function executeDaemonCycle() {
     // ── P2: AUTONOMOUS EXECUTION — execute by Expected Cash/Min rank ──
     console.log('[Daemon] 4. [P2] Auto-executing permitted READY opportunities...');
     if (settings?.auto_execution_enabled) {
-      const readyOpps = await db.query(`
-        SELECT id, title, reward_amount, payout_method, payout_purpose_code, priority_tier
-        FROM opportunities
-        WHERE status = 'READY'
-          AND automation_status = 'AUTOMATION_ALLOWED'
-          AND cash_required = 0
-        ORDER BY priority_score DESC
-        LIMIT 10
-      `) as any[];
+      const providerReadiness = ProviderReadinessMonitor.checkAll();
+      if (!providerReadiness.readyForLiveExecution) {
+        console.warn(`[Daemon] ⚠ Auto-execution halted: 0 active executable revenue providers (ACTIVE_EXECUTABLE_REVENUE_PROVIDERS < 1).`);
+      } else {
+        const readyOpps = await db.query(`
+          SELECT id, title, reward_amount, payout_method, payout_purpose_code, priority_tier
+          FROM opportunities
+          WHERE status = 'READY'
+            AND automation_status = 'AUTOMATION_ALLOWED'
+            AND cash_required = 0
+          ORDER BY priority_score DESC
+          LIMIT 10
+        `) as any[];
 
       let autoExecutedCount = 0;
       for (const opp of readyOpps) {
@@ -207,6 +215,7 @@ async function executeDaemonCycle() {
         } else {
           console.warn(`[Daemon]    ✗ Skipped: ${claimResult.error}`);
         }
+      }
       }
     } else {
       console.log('[Daemon] 4. Auto-execution disabled in settings. Skipping execution.');

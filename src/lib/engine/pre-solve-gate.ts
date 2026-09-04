@@ -23,6 +23,8 @@ import { PayoutRailGate, PayoutRailCheckResult } from './payout-rail-gate';
 import { ClaimProtocolGate, ClaimProtocolRequirements } from './claim-protocol-gate';
 import { ScoringEngine } from './scoring';
 import { SafeHttpClient } from './http-client';
+import { EpicSubtaskResolver, EpicSubtaskResolution } from './epic-subtask-resolver';
+import { AcceptanceCriteriaGate, PreSolveFeasibilityResult } from './acceptance-criteria-gate';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -56,6 +58,8 @@ export interface PreSolveChecklist {
   competitionAcceptable: boolean;
   taskNotAlreadySolved: boolean;
   economicsPass: boolean;
+  paymentScopeConfirmed: boolean;
+  acceptanceCriteriaFeasible: boolean;
 }
 
 export interface PreSolveCheckResult {
@@ -67,6 +71,8 @@ export interface PreSolveCheckResult {
   bountyResult: AuthoritativeBountyResult | null;
   railResult: PayoutRailCheckResult | null;
   claimResult: ClaimProtocolRequirements | null;
+  epicResolution?: EpicSubtaskResolution;
+  feasibilityResult?: PreSolveFeasibilityResult;
 }
 
 export interface PreSolveCandidateInput {
@@ -121,6 +127,8 @@ export class PreSolveGate {
       competitionAcceptable: false,
       taskNotAlreadySolved: false,
       economicsPass: false,
+      paymentScopeConfirmed: false,
+      acceptanceCriteriaFeasible: false,
     };
 
     let authoritativeAmount = 0;
@@ -128,6 +136,8 @@ export class PreSolveGate {
     let bountyResult: AuthoritativeBountyResult | null = null;
     let railResult: PayoutRailCheckResult | null = null;
     let claimResult: ClaimProtocolRequirements | null = null;
+    let epicResolution: EpicSubtaskResolution | undefined;
+    let feasibilityResult: PreSolveFeasibilityResult | undefined;
 
     // Parse GitHub issue URL
     const parsed = this.parseGitHubIssueUrl(opp.source_url);
@@ -158,72 +168,105 @@ export class PreSolveGate {
           blockers.push(`Issue #${issueNumber} is ${issueData.state} (not open).`);
         }
 
-        // ── Check 12: Task not already solved ──
-        // Check if a PR was already merged for this issue (exact issue reference e.g. "#1")
-        const prSearchRes = await SafeHttpClient.safeFetch(
-          `https://api.github.com/search/issues?q=repo:${owner}/${repo}+type:pr+is:merged+%22%23${issueNumber}%22`,
-          { timeoutMs: 5000, headers: ghHeaders }
-        );
-        if (prSearchRes.ok && prSearchRes.text) {
-          try {
-            const prData = JSON.parse(prSearchRes.text);
-            if (Array.isArray(prData.items)) {
-              // Search API matches the number token loosely. Verify exact issue reference:
-              const closingRegex = new RegExp(`(?:^|[.,;:•*\\-]|\\b(?:and|also))\\s*(?:fixes|fixed|closes|closed|resolves|resolved|fix|close|resolve)\\s*#${issueNumber}\\b`, 'i');
-              const isEpic = /(?:^|\b)(?:epic|umbrella)\b/i.test(issueData.title || '') || (issueData.body && /- \[[ x]\]\s*#/i.test(issueData.body));
-              const actuallyClosingPrs = prData.items.filter((item: any) => {
-                const text = `${item.title} ${item.body || ''}`;
-                return closingRegex.test(text);
-              });
-              // For open epics, merged subtask PRs do not close the overarching epic bounty
-              if (isEpic && issueData.state === 'open') {
-                checklist.taskNotAlreadySolved = true;
-              } else {
-                checklist.taskNotAlreadySolved = actuallyClosingPrs.length === 0;
-              }
-              if (!checklist.taskNotAlreadySolved) {
-                blockers.push(`Issue #${issueNumber} already has ${actuallyClosingPrs.length} merged PR(s) closing it.`);
-              }
-            } else {
-              checklist.taskNotAlreadySolved = true; // Rate limit or fallback
-            }
-          } catch {
-            checklist.taskNotAlreadySolved = true;
-          }
-        } else {
-          checklist.taskNotAlreadySolved = true; // Fail open on search API errors
+        // ── Check: Payment Scope Confirmed (CEO MANDATORY HARD GATE) ──
+        epicResolution = EpicSubtaskResolver.resolve({
+          issueNumber,
+          issueTitle: issueData.title || '',
+          issueBody: issueData.body || '',
+          bountyAmount: opp.reward_amount,
+          intendedTargetScope: opp.description || '',
+        });
+        checklist.paymentScopeConfirmed = epicResolution.paymentScopeConfirmed;
+        if (!checklist.paymentScopeConfirmed) {
+          blockers.push(epicResolution.blockerReason || 'Payment scope unconfirmed.');
         }
 
-        // ── Check 11: Competition acceptable ──
-        const competingRes = await SafeHttpClient.safeFetch(
-          `https://api.github.com/search/issues?q=repo:${owner}/${repo}+type:pr+is:open+%22%23${issueNumber}%22`,
-          { timeoutMs: 5000, headers: ghHeaders }
-        );
-        if (competingRes.ok && competingRes.text) {
-          try {
-            const competingData = JSON.parse(competingRes.text);
-            if (Array.isArray(competingData.items)) {
-              // Search API matches the number token loosely. Verify exact issue reference:
-              const refRegex = new RegExp(`(?:#${issueNumber}\\b|issues/${issueNumber}\\b)`, 'i');
-              const actuallyCompeting = competingData.items.filter((item: any) => {
-                const text = `${item.title} ${item.body || ''}`;
-                return refRegex.test(text);
-              });
-              const competingCount = actuallyCompeting.length;
-              const maxCompeting = opp.reward_amount >= 100 ? MAX_COMPETING_PRS_LARGE_BOUNTY : MAX_COMPETING_PRS_SMALL_BOUNTY;
-              checklist.competitionAcceptable = competingCount <= maxCompeting;
-              if (!checklist.competitionAcceptable) {
-                blockers.push(`Too many competing PRs (${competingCount}) for a $${opp.reward_amount} bounty.`);
-              }
-            } else {
-              checklist.competitionAcceptable = true;
-            }
-          } catch {
-            checklist.competitionAcceptable = true;
-          }
-        } else {
-          checklist.competitionAcceptable = true;
+        // ── Check: Acceptance Criteria Feasibility (STAGE 1 PRE-SOLVE) ──
+        feasibilityResult = AcceptanceCriteriaGate.extractAndValidateFeasibility({
+          title: issueData.title || '',
+          body: issueData.body || '',
+        });
+        checklist.acceptanceCriteriaFeasible = feasibilityResult.feasible;
+        if (!feasibilityResult.feasible) {
+          blockers.push(feasibilityResult.blockerReason || 'Task acceptance criteria not feasible autonomously.');
         }
+
+        // ── Check 11 & 12: Strengthened Competition & Already-Solved Gate ──
+        // Check both parent epic and targeted child subtask
+        const targetIssueNumber = epicResolution.targetedSubtask ? epicResolution.targetedSubtask.subtaskNumber : issueNumber;
+        const issuesToCheck = [issueNumber];
+        if (targetIssueNumber !== issueNumber) {
+          issuesToCheck.push(targetIssueNumber);
+        }
+
+        let taskAlreadySolved = false;
+        let tooManyCompeting = false;
+
+        for (const num of issuesToCheck) {
+          // A. Check merged PRs closing this exact issue/subtask
+          const mergedRes = await SafeHttpClient.safeFetch(
+            `https://api.github.com/search/issues?q=repo:${owner}/${repo}+type:pr+is:merged+%22%23${num}%22`,
+            { timeoutMs: 5000, headers: ghHeaders }
+          );
+          if (mergedRes.ok && mergedRes.text) {
+            try {
+              const mergedData = JSON.parse(mergedRes.text);
+              if (Array.isArray(mergedData.items)) {
+                const closingRegex = new RegExp(`(?:^|[.,;:•*\\-]|\\b(?:and|also))\\s*(?:fixes|fixed|closes|closed|resolves|resolved|fix|close|resolve)\\s*#${num}\\b`, 'i');
+                const actuallyClosed = mergedData.items.filter((item: any) => {
+                  const text = `${item.title} ${item.body || ''}`;
+                  return closingRegex.test(text);
+                });
+                if (actuallyClosed.length > 0) {
+                  // Merged PR on a targeted subtask, or on a non-epic bounty, closes the task
+                  if (num === targetIssueNumber || !epicResolution.isEpic) {
+                    taskAlreadySolved = true;
+                    blockers.push(`Issue #${num} already has ${actuallyClosed.length} merged PR(s) closing it (e.g. PR #${actuallyClosed[0].number}).`);
+                  }
+                }
+              }
+            } catch {
+              // Ignore parse error
+            }
+          }
+
+          // B. Check open PRs for competing implementations
+          const openRes = await SafeHttpClient.safeFetch(
+            `https://api.github.com/search/issues?q=repo:${owner}/${repo}+type:pr+is:open+%22%23${num}%22`,
+            { timeoutMs: 5000, headers: ghHeaders }
+          );
+          if (openRes.ok && openRes.text) {
+            try {
+              const openData = JSON.parse(openRes.text);
+              if (Array.isArray(openData.items)) {
+                const refRegex = new RegExp(`(?:#${num}\\b|issues/${num}\\b)`, 'i');
+                const actuallyCompeting = openData.items.filter((item: any) => {
+                  const text = `${item.title} ${item.body || ''}`;
+                  return refRegex.test(text);
+                });
+
+                // If targeting a child subtask: ANY substantially complete competing PR on that child issue blocks!
+                if (num === targetIssueNumber && epicResolution.targetedSubtask) {
+                  if (actuallyCompeting.length > 0) {
+                    tooManyCompeting = true;
+                    blockers.push(`Subtask #${num} already has ${actuallyCompeting.length} open competing implementation(s) (e.g. PR #${actuallyCompeting[0].number} by @${actuallyCompeting[0].user?.login}).`);
+                  }
+                } else {
+                  const maxCompeting = opp.reward_amount >= 100 ? MAX_COMPETING_PRS_LARGE_BOUNTY : MAX_COMPETING_PRS_SMALL_BOUNTY;
+                  if (actuallyCompeting.length > maxCompeting) {
+                    tooManyCompeting = true;
+                    blockers.push(`Too many competing PRs (${actuallyCompeting.length}) for a $${opp.reward_amount} bounty.`);
+                  }
+                }
+              }
+            } catch {
+              // Ignore parse error
+            }
+          }
+        }
+
+        checklist.taskNotAlreadySolved = !taskAlreadySolved;
+        checklist.competitionAcceptable = !tooManyCompeting;
 
         // ── Checks 8-10: Repo contribution path ──
         // Check if repo allows forks, PRs, and contributions
@@ -334,6 +377,8 @@ export class PreSolveGate {
       bountyResult,
       railResult,
       claimResult,
+      epicResolution,
+      feasibilityResult,
     };
   }
 
@@ -358,6 +403,8 @@ export class PreSolveGate {
       competitionAcceptable: (input.competingPrCount || 0) <= MAX_COMPETING_PRS_SMALL_BOUNTY,
       taskNotAlreadySolved: true,
       economicsPass: true, // Simplified for candidate level
+      paymentScopeConfirmed: true,
+      acceptanceCriteriaFeasible: true,
     };
 
     if (!checklist.amountAboveMinimum) {
