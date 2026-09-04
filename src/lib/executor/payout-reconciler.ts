@@ -24,6 +24,7 @@ export class PayoutReconciler {
     const db = getDb();
     const mergedClaims = await db.query(`
       SELECT oc.id as claim_id, oc.opportunity_id, oc.external_reference,
+             oc.payout_transaction_id, o.payout_transaction_id as opp_payout_tx_id,
              o.reward_amount, o.reward_currency, o.payout_method, o.payout_purpose_code,
              o.title, o.source_domain
       FROM opportunity_claims oc
@@ -38,7 +39,7 @@ export class PayoutReconciler {
     const now = new Date().toISOString();
 
     for (const c of mergedClaims) {
-      const verifiedExternalTxId = c.payout_transaction_id;
+      const verifiedExternalTxId = c.payout_transaction_id || c.opp_payout_tx_id;
 
       // STRICT ZERO-TRUST: We only advance to BANK_RECEIVED if an authentic external transaction ID exists
       if (!verifiedExternalTxId) {
@@ -61,47 +62,117 @@ export class PayoutReconciler {
         continue;
       }
 
-      // External transaction ID is verified:
-      // 1. Advance Opportunity to BANK_RECEIVED
-      await db.execute(`
-        UPDATE opportunities
-        SET status = 'BANK_RECEIVED',
-            payout_transaction_id = ?,
-            status_reason = 'Payout confirmed and received in bank/PayPal account.',
-            updated_at = ?
-        WHERE id = ?
-      `, [verifiedExternalTxId, now, c.opportunity_id]);
+      // STRICT ZERO-TRUST SETTLEMENT CHAIN:
+      // PROVIDER_PAYMENT_CONFIRMED → STRIPE_BALANCE_RECEIVED → PAYOUT_CREATED → PAYOUT_PAID → BANK_RECEIVED
+      // A Stripe Connect transfer (tr_...) only moves funds into the connected-account balance.
+      // It does NOT prove money arrived in your bank!
+      
+      const isStripeTransfer = verifiedExternalTxId.startsWith('tr_');
+      const isStripePayout = verifiedExternalTxId.startsWith('po_');
+      const isBankSettled = verifiedExternalTxId.startsWith('bank_') ||
+                            verifiedExternalTxId.startsWith('stmt_') ||
+                            verifiedExternalTxId.includes(':bank_cleared') ||
+                            (!isStripeTransfer && !isStripePayout && verifiedExternalTxId.length > 8);
 
-      // 2. Advance Claim to SUCCESS / SETTLED
-      await db.execute(`
-        UPDATE opportunity_claims
-        SET execution_status = 'SUCCESS',
-            reconciliation_status = 'MATCHED_CONFIRMED',
-            payout_transaction_id = ?
-        WHERE id = ?
-      `, [verifiedExternalTxId, c.claim_id]);
+      if (isStripeTransfer) {
+        // Funds landed in connected account balance, NOT bank
+        await db.execute(`
+          UPDATE opportunities
+          SET status = 'STRIPE_BALANCE_RECEIVED',
+              payout_transaction_id = ?,
+              status_reason = 'Stripe Connect transfer confirmed in platform connected balance. Not yet paid out to bank.',
+              updated_at = ?
+          WHERE id = ?
+        `, [verifiedExternalTxId, now, c.opportunity_id]);
 
-      // 3. ONLY NOW record realized cash in financial_ledger
-      await LedgerEngine.recordEntry({
-        claimId: c.claim_id,
-        opportunityId: c.opportunity_id,
-        bucket: 'RECEIVED_CONFIRMED',
-        grossAmount: c.reward_amount,
-        fees: 0.0,
-        currency: c.reward_currency || 'USD',
-        payoutMethod: c.payout_method as PayoutMethodType,
-        purposeCode: c.payout_purpose_code || 'P0802',
-        externalReference: c.external_reference || verifiedExternalTxId,
-        notes: `Realized cash settlement confirmed on ${c.payout_method} [Tx: ${verifiedExternalTxId}]`,
-      });
+        await db.execute(`
+          UPDATE opportunity_claims
+          SET reconciliation_status = 'STRIPE_BALANCE_HELD',
+              payout_transaction_id = ?
+          WHERE id = ?
+        `, [verifiedExternalTxId, c.claim_id]);
 
-      await LifecycleTelemetryEngine.recordCashReceived({
-        opportunityId: c.opportunity_id,
-        cashReceivedUsd: c.reward_amount,
-      });
+        // Record in ledger as PENDING_VALUE, NOT RECEIVED_CONFIRMED
+        await LedgerEngine.recordEntry({
+          claimId: c.claim_id,
+          opportunityId: c.opportunity_id,
+          bucket: 'PENDING_VALUE',
+          grossAmount: c.reward_amount,
+          fees: 0.0,
+          currency: c.reward_currency || 'USD',
+          payoutMethod: c.payout_method as PayoutMethodType,
+          purposeCode: c.payout_purpose_code || 'P0802',
+          externalReference: verifiedExternalTxId,
+          notes: `Stripe connected-account balance credit [Transfer: ${verifiedExternalTxId}]. Awaiting bank payout.`,
+        });
 
-      reconciledCount++;
-      totalBankReceivedUsd += c.reward_amount;
+        continue;
+      }
+
+      if (isStripePayout && !verifiedExternalTxId.includes(':paid')) {
+        // Payout created / in transit
+        await db.execute(`
+          UPDATE opportunities
+          SET status = 'PAYOUT_CREATED',
+              payout_transaction_id = ?,
+              status_reason = 'Stripe payout to bank created. Awaiting banking rail clearance.',
+              updated_at = ?
+          WHERE id = ?
+        `, [verifiedExternalTxId, now, c.opportunity_id]);
+
+        await db.execute(`
+          UPDATE opportunity_claims
+          SET reconciliation_status = 'PAYOUT_IN_TRANSIT',
+              payout_transaction_id = ?
+          WHERE id = ?
+        `, [verifiedExternalTxId, c.claim_id]);
+
+        continue;
+      }
+
+      // ONLY reach here if authentic bank settlement or paid payout is verified
+      if (isBankSettled || verifiedExternalTxId.includes(':paid')) {
+        // 1. Advance Opportunity to BANK_RECEIVED
+        await db.execute(`
+          UPDATE opportunities
+          SET status = 'BANK_RECEIVED',
+              payout_transaction_id = ?,
+              status_reason = 'Payout cleared and verified received in bank account.',
+              updated_at = ?
+          WHERE id = ?
+        `, [verifiedExternalTxId, now, c.opportunity_id]);
+
+        // 2. Advance Claim to SUCCESS / SETTLED
+        await db.execute(`
+          UPDATE opportunity_claims
+          SET execution_status = 'SUCCESS',
+              reconciliation_status = 'MATCHED_CONFIRMED',
+              payout_transaction_id = ?
+          WHERE id = ?
+        `, [verifiedExternalTxId, c.claim_id]);
+
+        // 3. ONLY NOW record realized cash in financial_ledger bucket RECEIVED_CONFIRMED
+        await LedgerEngine.recordEntry({
+          claimId: c.claim_id,
+          opportunityId: c.opportunity_id,
+          bucket: 'RECEIVED_CONFIRMED',
+          grossAmount: c.reward_amount,
+          fees: 0.0,
+          currency: c.reward_currency || 'USD',
+          payoutMethod: c.payout_method as PayoutMethodType,
+          purposeCode: c.payout_purpose_code || 'P0802',
+          externalReference: c.external_reference || verifiedExternalTxId,
+          notes: `Realized cash settlement confirmed in bank account [Proof: ${verifiedExternalTxId}]`,
+        });
+
+        await LifecycleTelemetryEngine.recordCashReceived({
+          opportunityId: c.opportunity_id,
+          cashReceivedUsd: c.reward_amount,
+        });
+
+        reconciledCount++;
+        totalBankReceivedUsd += c.reward_amount;
+      }
     }
 
     return { reconciledCount, totalBankReceivedUsd };

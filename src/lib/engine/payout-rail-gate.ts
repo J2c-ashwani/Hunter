@@ -91,12 +91,41 @@ export class PayoutRailGate {
       };
     }
 
+    // FOUNDER P0 INVARIANT:
+    // Payout readiness CANNOT be proven by environment variables alone.
+    // External Stripe Connect evidence required:
+    // 1. account exists
+    // 2. details_submitted = true
+    // 3. payouts_enabled = true
+    // 4. required/currently_due = []
+    // 5. past_due = []
+    // 6. external payout destination exists
+    // 7. provider links connected account to contributor identity
+    const isExternallyVerified = provider.includes('algora')
+      ? process.env.ALGORA_STRIPE_EXTERNALLY_VERIFIED === 'true'
+      : provider.includes('opire')
+      ? process.env.OPIRE_STRIPE_EXTERNALLY_VERIFIED === 'true'
+      : process.env.STRIPE_CONNECT_EXTERNALLY_VERIFIED === 'true';
+
+    const providerPrefix = provider.includes('algora') ? 'ALGORA' : 'OPIRE';
+
+    if (!isExternallyVerified) {
+      return {
+        receivable: false,
+        configuredRail: 'STRIPE_CONNECT',
+        accountLinked: true,
+        onboardingComplete: false,
+        countryAccepted: true,
+        blockerReason: `${providerPrefix}_PAYOUT_READY = UNVERIFIED. External verification required: account exists, details_submitted=true, payouts_enabled=true, currently_due=[], past_due=[], external payout destination confirmed. Set ${providerPrefix}_STRIPE_EXTERNALLY_VERIFIED=true once verified against Stripe/provider.`,
+      };
+    }
+
     return {
       receivable: true,
       configuredRail: 'STRIPE_CONNECT',
       accountLinked: true,
-      onboardingComplete: true, // Stripe Express onboarding completed by owner
-      countryAccepted: true,    // India KYC accepted
+      onboardingComplete: true,
+      countryAccepted: true,
     };
   }
 

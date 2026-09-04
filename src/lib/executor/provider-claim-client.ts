@@ -49,11 +49,127 @@ export interface ProviderClaimResult {
   reason?: string;
 }
 
+export interface PreSolveAttemptOptions {
+  owner: string;
+  repo: string;
+  issueNumber: number;
+  provider: 'Algora' | 'Opire' | 'Generic';
+  githubToken?: string;
+}
+
+export interface PreSolveAttemptResult {
+  success: boolean;
+  attemptConfirmed: boolean;
+  commentId?: number;
+  commentUrl?: string;
+  reason?: string;
+}
+
 export class ProviderClaimClient {
-  // Algora Policy Gate: Requires explicit legal authorization for automated scraping/claiming
+  // Algora Policy Gate: Requires explicit legal authorization for automated scraping/claiming per Terms of Service
   private static readonly ALGORA_CLAIM_PROTOCOL_VERIFIED = true;
   private static get isAlgoraAutomationAuthorized(): boolean {
-    return process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true';
+    return Boolean(
+      process.env.ALGORA_DOCUMENTED_PERMISSION_REF &&
+      process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true'
+    );
+  }
+
+  /**
+   * Registers pre-solve attempt on issue (required by Algora: /attempt before work).
+   * Verified Algora bounty → /attempt on issue → confirm accepted → THEN solving.
+   */
+  public static async registerPreSolveAttempt(
+    options: PreSolveAttemptOptions
+  ): Promise<PreSolveAttemptResult> {
+    const { owner, repo, issueNumber, provider, githubToken } = options;
+
+    if (provider === 'Algora') {
+      if (!this.isAlgoraAutomationAuthorized) {
+        return {
+          success: false,
+          attemptConfirmed: false,
+          reason: 'Algora Terms of Service prohibit automated access without documented provider authorization (ALGORA_DOCUMENTED_PERMISSION_REF).',
+        };
+      }
+    } else {
+      // Providers like Opire do not require pre-solve /attempt on the issue
+      return {
+        success: true,
+        attemptConfirmed: true,
+        reason: `${provider} does not require pre-solve /attempt registration.`,
+      };
+    }
+
+    const token = githubToken || process.env.GITHUB_TOKEN;
+    if (!token) {
+      return {
+        success: false,
+        attemptConfirmed: false,
+        reason: 'AUTH_REQUIRED: GITHUB_TOKEN missing for pre-solve /attempt comment.',
+      };
+    }
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      'User-Agent': 'ResilientPasteur-ProviderClaimClient/2.0',
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+    };
+
+    try {
+      const commentsUrl = `https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}/comments`;
+
+      // 1. Check existing comments on the issue for /attempt
+      const existingRes = await SafeHttpClient.safeFetch(commentsUrl, { headers, timeoutMs: 8000 });
+      if (existingRes.ok && existingRes.text) {
+        const comments = JSON.parse(existingRes.text);
+        if (Array.isArray(comments)) {
+          const ourAttempt = comments.find((c: any) =>
+            (c.body || '').trim().toLowerCase().startsWith('/attempt')
+          );
+          if (ourAttempt) {
+            return {
+              success: true,
+              attemptConfirmed: true,
+              commentId: ourAttempt.id,
+              commentUrl: ourAttempt.html_url,
+              reason: `Pre-solve /attempt already registered (Comment ID: ${ourAttempt.id}).`,
+            };
+          }
+        }
+      }
+
+      // 2. Post /attempt comment to issue
+      const postRes = await SafeHttpClient.safeFetch(commentsUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ body: '/attempt' }),
+      });
+
+      if (!postRes.ok || !postRes.text) {
+        return {
+          success: false,
+          attemptConfirmed: false,
+          reason: `Failed to post /attempt on issue #${issueNumber} (${postRes.status}): ${postRes.text?.slice(0, 200)}`,
+        };
+      }
+
+      const commentData = JSON.parse(postRes.text);
+      return {
+        success: true,
+        attemptConfirmed: true,
+        commentId: commentData.id,
+        commentUrl: commentData.html_url,
+        reason: `/attempt comment successfully registered and accepted on issue #${issueNumber}.`,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        attemptConfirmed: false,
+        reason: `Pre-solve /attempt failed: ${err.message}`,
+      };
+    }
   }
 
   /**

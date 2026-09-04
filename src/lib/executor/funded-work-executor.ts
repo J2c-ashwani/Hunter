@@ -245,6 +245,35 @@ export class FundedWorkExecutor {
         );
       }
 
+      // 4.7 PRE-SOLVE ATTEMPT PROTOCOL REGISTRATION
+      // FOUNDER INVARIANT:
+      // Verified bounty → /attempt on issue → confirm action accepted → THEN SOLVING → PR with /claim #issue
+      if (opp.source_domain === 'algora.io') {
+        console.log(`[PRE-SOLVE ATTEMPT] Registering /attempt on ${owner}/${repo}#${issueNumber} before solving begins...`);
+        const attemptResult = await ProviderClaimClient.registerPreSolveAttempt({
+          owner,
+          repo,
+          issueNumber,
+          provider: 'Algora',
+          githubToken: process.env.GITHUB_TOKEN,
+        });
+
+        if (!attemptResult.success || !attemptResult.attemptConfirmed) {
+          console.warn(`[PRE-SOLVE ATTEMPT] Blocked: ${attemptResult.reason}. Aborting before sandbox / AI spend.`);
+          await db.execute(
+            "UPDATE opportunities SET status = 'EXECUTION_FAILED', status_reason = ?, updated_at = ? WHERE id = ?",
+            [`Pre-solve /attempt failed: ${attemptResult.reason}`, now, opp.id]
+          );
+          return {
+            success: false,
+            stageReached: 'PRE_SOLVE_ATTEMPT',
+            error: attemptResult.reason || 'Pre-solve /attempt registration failed',
+            durationMs: Date.now() - startTime,
+          };
+        }
+        console.log(`[PRE-SOLVE ATTEMPT] ✓ /attempt accepted on issue #${issueNumber}. Proceeding to workspace and solver.`);
+      }
+
       // 5. Create Zero-Credential Ephemeral Workspace
       workspaceDir = SandboxManager.createWorkspace(opp.id);
 
@@ -451,7 +480,7 @@ export class FundedWorkExecutor {
         summary: 'Automated targeted fix resolving root cause with zero new regressions.',
         reproductionEvidence: deltaReport.rawOutputSnippet || 'All unit and regression tests passed.',
         regressionTestDescription: 'Added regression test covering the specific bug boundary.',
-        provider: opp.source_domain === 'algora.io' ? 'Algora' : 'Generic',
+        provider: opp.source_domain === 'algora.io' ? 'Algora' : (opp.source_domain === 'opire.dev' ? 'Opire' : 'Generic'),
       });
 
       const prResult = await GitHubContributionClient.createPullRequest({

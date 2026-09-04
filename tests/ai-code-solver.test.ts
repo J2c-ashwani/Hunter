@@ -341,6 +341,15 @@ describe('AI Code Solver (The Brain)', () => {
         claimResult: null,
       });
 
+      // Mock ProviderClaimClient.registerPreSolveAttempt
+      const { ProviderClaimClient } = await import('../src/lib/executor/provider-claim-client');
+      vi.spyOn(ProviderClaimClient, 'registerPreSolveAttempt').mockResolvedValueOnce({
+        success: true,
+        attemptConfirmed: true,
+        commentId: 12345,
+        commentUrl: 'https://github.com/tscircuit/pcb-viewer/issues/1#issuecomment-12345',
+      });
+
       // Mock SafeHttpClient for freshness check
       const { SafeHttpClient } = await import('../src/lib/engine/http-client');
       vi.spyOn(SafeHttpClient, 'safeFetch').mockResolvedValueOnce({

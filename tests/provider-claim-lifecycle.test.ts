@@ -126,4 +126,152 @@ describe('ProviderClaimClient & Financial Truth Lifecycle', () => {
     const ledger = await db.query('SELECT * FROM financial_ledger WHERE claim_id = ?', ['claim-test-merged']) as any[];
     expect(ledger.length).toBe(0);
   });
+
+  it('ALGORITHM ORDERING: Algora requires documented permission and posts /attempt before solving', async () => {
+    // 1. Without documented permission, registerPreSolveAttempt fails
+    delete process.env.ALGORA_DOCUMENTED_PERMISSION_REF;
+    process.env.ALGORA_AUTOMATION_AUTHORIZED = 'true';
+
+    const blockedAttempt = await ProviderClaimClient.registerPreSolveAttempt({
+      owner: 'coollabsio',
+      repo: 'coolify',
+      issueNumber: 42,
+      provider: 'Algora',
+    });
+    expect(blockedAttempt.success).toBe(false);
+    expect(blockedAttempt.reason).toContain('Algora Terms of Service prohibit automated access');
+
+    // 2. With documented permission, posts /attempt on the issue
+    process.env.ALGORA_DOCUMENTED_PERMISSION_REF = 'AUTH-AGREEMENT-2026-ALGORA-001';
+    vi.spyOn(SafeHttpClient, 'safeFetch').mockImplementation(async (url, options) => {
+      if (url.includes('/issues/42/comments') && options?.method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          text: JSON.stringify({ id: 98765, html_url: 'https://github.com/coollabsio/coolify/issues/42#issuecomment-98765' }),
+        };
+      }
+      if (url.includes('/issues/42/comments')) {
+        return { ok: true, status: 200, text: JSON.stringify([]) };
+      }
+      return { ok: false, status: 404, text: '' };
+    });
+
+    const successAttempt = await ProviderClaimClient.registerPreSolveAttempt({
+      owner: 'coollabsio',
+      repo: 'coolify',
+      issueNumber: 42,
+      provider: 'Algora',
+      githubToken: 'ghp_mock_token_1234567890123456789012',
+    });
+
+    expect(successAttempt.success).toBe(true);
+    expect(successAttempt.attemptConfirmed).toBe(true);
+    expect(successAttempt.commentId).toBe(98765);
+
+    delete process.env.ALGORA_DOCUMENTED_PERMISSION_REF;
+  });
+
+  it('PROVIDER PROTOCOL: Opire does NOT require pre-solve /attempt on the issue', async () => {
+    const result = await ProviderClaimClient.registerPreSolveAttempt({
+      owner: 'opire-org',
+      repo: 'opire-repo',
+      issueNumber: 99,
+      provider: 'Opire',
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.attemptConfirmed).toBe(true);
+    expect(result.reason).toContain('does not require pre-solve /attempt');
+  });
+
+  it('SETTLEMENT TRUTH: Stripe Transfer (tr_...) moves to STRIPE_BALANCE_RECEIVED, NEVER BANK_RECEIVED', async () => {
+    const db = getDb();
+    const now = new Date().toISOString();
+
+    await db.execute(`
+      INSERT OR REPLACE INTO opportunities (
+        id, title, category, source_url, source_domain, source_type, description,
+        reward_amount, reward_currency, net_usd_equivalent, estimated_time_seconds,
+        eligibility_status, automation_status, payout_method, payout_purpose_code,
+        status, status_reason, first_seen_at, last_verified_at, created_at, updated_at
+      ) VALUES (
+        'opp-stripe-transfer', 'Stripe Transfer Test', 'BOUNTY_SECURITY', 'https://github.com/test-org/test-repo/issues/2', 'opire.dev',
+        'GITHUB_ISSUE', 'Opire reward', 75.0, 'USD', 75.0, 300,
+        'ELIGIBLE', 'AUTOMATION_ALLOWED', 'STRIPE_CONNECT', 'P0802',
+        'MERGED', 'Merged', ?, ?, ?, ?
+      )
+    `, [now, now, now, now]);
+
+    await db.execute(`
+      INSERT OR REPLACE INTO opportunity_claims (
+        id, opportunity_id, owner_id, idempotency_key, execution_mode, execution_status, executed_at,
+        reconciliation_status, payout_transaction_id
+      ) VALUES (
+        'claim-stripe-transfer', 'opp-stripe-transfer', 'owner', 'idem-stripe-transfer', 'LIVE', 'MERGED', ?,
+        'PENDING_PAYOUT', 'tr_12345ABCDEF'
+      )
+    `, [now]);
+
+    const result = await PayoutReconciler.reconcilePayouts();
+    expect(result.totalBankReceivedUsd).toBe(0); // Zero cash realized in bank!
+
+    // Verify opportunity is at STRIPE_BALANCE_RECEIVED, NOT BANK_RECEIVED
+    const opp = await db.queryOne('SELECT status, status_reason FROM opportunities WHERE id = ?', ['opp-stripe-transfer']) as any;
+    expect(opp.status).toBe('STRIPE_BALANCE_RECEIVED');
+    expect(opp.status_reason).toContain('Stripe Connect transfer confirmed in platform connected balance');
+
+    // Verify claim is at STRIPE_BALANCE_HELD
+    const claim = await db.queryOne('SELECT reconciliation_status FROM opportunity_claims WHERE id = ?', ['claim-stripe-transfer']) as any;
+    expect(claim.reconciliation_status).toBe('STRIPE_BALANCE_HELD');
+
+    // Verify ledger bucket is PENDING_VALUE, NOT RECEIVED_CONFIRMED
+    const ledger = await db.query('SELECT * FROM financial_ledger WHERE claim_id = ?', ['claim-stripe-transfer']) as any[];
+    expect(ledger.length).toBe(1);
+    expect(ledger[0].bucket).toBe('PENDING_VALUE');
+  });
+
+  it('SETTLEMENT TRUTH: Verified bank settlement proof advances to BANK_RECEIVED and records RECEIVED_CONFIRMED', async () => {
+    const db = getDb();
+    const now = new Date().toISOString();
+
+    await db.execute(`
+      INSERT OR REPLACE INTO opportunities (
+        id, title, category, source_url, source_domain, source_type, description,
+        reward_amount, reward_currency, net_usd_equivalent, estimated_time_seconds,
+        eligibility_status, automation_status, payout_method, payout_purpose_code,
+        status, status_reason, first_seen_at, last_verified_at, created_at, updated_at
+      ) VALUES (
+        'opp-bank-settled', 'Bank Settled Test', 'BOUNTY_SECURITY', 'https://github.com/test-org/test-repo/issues/3', 'opire.dev',
+        'GITHUB_ISSUE', 'Opire reward', 120.0, 'USD', 120.0, 300,
+        'ELIGIBLE', 'AUTOMATION_ALLOWED', 'STRIPE_CONNECT', 'P0802',
+        'MERGED', 'Merged', ?, ?, ?, ?
+      )
+    `, [now, now, now, now]);
+
+    await db.execute(`
+      INSERT OR REPLACE INTO opportunity_claims (
+        id, opportunity_id, owner_id, idempotency_key, execution_mode, execution_status, executed_at,
+        reconciliation_status, payout_transaction_id
+      ) VALUES (
+        'claim-bank-settled', 'opp-bank-settled', 'owner', 'idem-bank-settled', 'LIVE', 'MERGED', ?,
+        'PENDING_PAYOUT', 'bank_cleared_stmt_998877'
+      )
+    `, [now]);
+
+    const result = await PayoutReconciler.reconcilePayouts();
+    expect(result.totalBankReceivedUsd).toBe(120.0);
+
+    const opp = await db.queryOne('SELECT status FROM opportunities WHERE id = ?', ['opp-bank-settled']) as any;
+    expect(opp.status).toBe('BANK_RECEIVED');
+
+    const claim = await db.queryOne('SELECT execution_status, reconciliation_status FROM opportunity_claims WHERE id = ?', ['claim-bank-settled']) as any;
+    expect(claim.execution_status).toBe('SUCCESS');
+    expect(claim.reconciliation_status).toBe('MATCHED_CONFIRMED');
+
+    const ledger = await db.query('SELECT * FROM financial_ledger WHERE claim_id = ?', ['claim-bank-settled']) as any[];
+    expect(ledger.length).toBe(1);
+    expect(ledger[0].bucket).toBe('RECEIVED_CONFIRMED');
+    expect(ledger[0].gross_amount).toBe(120.0);
+  });
 });
