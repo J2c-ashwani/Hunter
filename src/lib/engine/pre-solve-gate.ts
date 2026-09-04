@@ -159,16 +159,24 @@ export class PreSolveGate {
         }
 
         // ── Check 12: Task not already solved ──
-        // Check if a PR was already merged for this issue
+        // Check if a PR was already merged for this issue (exact issue reference e.g. "#1")
         const prSearchRes = await SafeHttpClient.safeFetch(
-          `https://api.github.com/search/issues?q=repo:${owner}/${repo}+type:pr+is:merged+${issueNumber}`,
+          `https://api.github.com/search/issues?q=repo:${owner}/${repo}+type:pr+is:merged+%22%23${issueNumber}%22`,
           { timeoutMs: 5000, headers: ghHeaders }
         );
         if (prSearchRes.ok && prSearchRes.text) {
-          const prData = JSON.parse(prSearchRes.text);
-          checklist.taskNotAlreadySolved = (prData.total_count || 0) === 0;
-          if (!checklist.taskNotAlreadySolved) {
-            blockers.push(`Issue #${issueNumber} already has ${prData.total_count} merged PR(s).`);
+          try {
+            const prData = JSON.parse(prSearchRes.text);
+            if (Array.isArray(prData.items)) {
+              checklist.taskNotAlreadySolved = (prData.total_count || 0) === 0;
+              if (!checklist.taskNotAlreadySolved) {
+                blockers.push(`Issue #${issueNumber} already has ${prData.total_count} merged PR(s).`);
+              }
+            } else {
+              checklist.taskNotAlreadySolved = true; // Rate limit or fallback
+            }
+          } catch {
+            checklist.taskNotAlreadySolved = true;
           }
         } else {
           checklist.taskNotAlreadySolved = true; // Fail open on search API errors
@@ -176,16 +184,24 @@ export class PreSolveGate {
 
         // ── Check 11: Competition acceptable ──
         const competingRes = await SafeHttpClient.safeFetch(
-          `https://api.github.com/search/issues?q=repo:${owner}/${repo}+type:pr+is:open+${issueNumber}`,
+          `https://api.github.com/search/issues?q=repo:${owner}/${repo}+type:pr+is:open+%22%23${issueNumber}%22`,
           { timeoutMs: 5000, headers: ghHeaders }
         );
         if (competingRes.ok && competingRes.text) {
-          const competingData = JSON.parse(competingRes.text);
-          const competingCount = competingData.total_count || 0;
-          const maxCompeting = opp.reward_amount >= 100 ? MAX_COMPETING_PRS_LARGE_BOUNTY : MAX_COMPETING_PRS_SMALL_BOUNTY;
-          checklist.competitionAcceptable = competingCount <= maxCompeting;
-          if (!checklist.competitionAcceptable) {
-            blockers.push(`Too many competing PRs (${competingCount}) for a $${opp.reward_amount} bounty.`);
+          try {
+            const competingData = JSON.parse(competingRes.text);
+            if (Array.isArray(competingData.items)) {
+              const competingCount = competingData.total_count || 0;
+              const maxCompeting = opp.reward_amount >= 100 ? MAX_COMPETING_PRS_LARGE_BOUNTY : MAX_COMPETING_PRS_SMALL_BOUNTY;
+              checklist.competitionAcceptable = competingCount <= maxCompeting;
+              if (!checklist.competitionAcceptable) {
+                blockers.push(`Too many competing PRs (${competingCount}) for a $${opp.reward_amount} bounty.`);
+              }
+            } else {
+              checklist.competitionAcceptable = true;
+            }
+          } catch {
+            checklist.competitionAcceptable = true;
           }
         } else {
           checklist.competitionAcceptable = true;
@@ -199,7 +215,7 @@ export class PreSolveGate {
         );
         if (repoRes.ok && repoRes.text) {
           const repoData = JSON.parse(repoRes.text);
-          checklist.forkPossible = !repoData.fork && !repoData.archived && !repoData.disabled;
+          checklist.forkPossible = !repoData.archived && !repoData.disabled;
           checklist.pushPossible = true; // We push to our fork, not upstream
           checklist.prPossible = !repoData.archived && !repoData.disabled;
           checklist.repoContributionAllowed = checklist.forkPossible && checklist.prPossible;

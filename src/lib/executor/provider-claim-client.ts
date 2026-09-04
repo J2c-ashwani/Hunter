@@ -141,7 +141,7 @@ export class ProviderClaimClient {
       const postRes = await SafeHttpClient.safeFetch(commentsUrl, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ body: '/attempt' }),
+        body: JSON.stringify({ body: `/attempt #${issueNumber}` }),
       });
 
       if (!postRes.ok || !postRes.text) {
