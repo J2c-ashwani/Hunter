@@ -39,6 +39,28 @@ export class EpicSubtaskResolver {
    *   paymentScopeConfirmed = true ONLY IF provider bounty record exactly maps to
    *   repository + issue + amount + task scope.
    */
+  /**
+   * Canonicalize a repository string to strictly 'owner/repository'.
+   * Handles URLs, trailing .git, extra slashes.
+   * Rejects empty, single-segment (missing owner), or invalid repo identifiers.
+   */
+  public static canonicalizeRepo(repoStr?: string): { owner: string; repo: string; canonical: string } | null {
+    if (!repoStr || typeof repoStr !== 'string') return null;
+    let clean = repoStr.trim().toLowerCase();
+    if (clean.includes('://') || clean.startsWith('github.com/') || clean.startsWith('www.github.com/')) {
+      clean = clean.replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, '');
+      clean = clean.replace(/^api\.github\.com\/repos\//i, '');
+    }
+    clean = clean.replace(/\.git$/i, '');
+    clean = clean.replace(/^\/+|\/+$/g, '');
+
+    const parts = clean.split('/').filter(Boolean);
+    if (parts.length !== 2) return null;
+    const [owner, repo] = parts;
+    if (!owner || !repo) return null;
+    return { owner, repo, canonical: `${owner}/${repo}` };
+  }
+
   public static resolve(params: {
     issueNumber: number;
     issueTitle: string;
@@ -72,16 +94,16 @@ export class EpicSubtaskResolver {
     const hasPositiveReward = effectiveAmount > 0;
     const issueMatches = Number.isInteger(providerIssueNumber) && providerIssueNumber === issueNumber;
 
-    let repoMatches = false;
-    if (providerRepository && targetRepository) {
-      const normProvider = providerRepository.toLowerCase().replace(/\.git$/, '').trim();
-      const normTarget = targetRepository.toLowerCase().replace(/\.git$/, '').trim();
-      repoMatches = Boolean(normProvider) && Boolean(normTarget) && (
-        normProvider === normTarget ||
-        normProvider.endsWith('/' + normTarget) ||
-        normTarget.endsWith('/' + normProvider)
-      );
-    }
+    // CEO P0-1: Exact canonical owner/repo matching.
+    // Suffix matching is forbidden. Both sides must canonicalize to owner/repo and match exactly.
+    const canonProvider = EpicSubtaskResolver.canonicalizeRepo(providerRepository);
+    const canonTarget = EpicSubtaskResolver.canonicalizeRepo(targetRepository);
+    const repoMatches = Boolean(
+      canonProvider &&
+      canonTarget &&
+      canonProvider.owner === canonTarget.owner &&
+      canonProvider.repo === canonTarget.repo
+    );
 
     const providerMappingValid = isVerified && hasPositiveReward && issueMatches && repoMatches;
 
@@ -104,7 +126,7 @@ export class EpicSubtaskResolver {
         } else if (!issueMatches) {
           reason += `Provider bounty record issue #${providerIssueNumber ?? 'MISSING'} does not match target issue #${issueNumber}.`;
         } else {
-          reason += `Provider repo '${providerRepository ?? 'MISSING'}' does not match target repo '${targetRepository ?? 'MISSING'}'.`;
+          reason += `Provider canonical repo '${canonProvider?.canonical ?? providerRepository ?? 'MISSING'}' does not exactly match target repo '${canonTarget?.canonical ?? targetRepository ?? 'MISSING'}'.`;
         }
 
         return {

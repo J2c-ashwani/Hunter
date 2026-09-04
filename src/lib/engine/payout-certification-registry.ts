@@ -28,16 +28,20 @@ export interface ProviderPayoutCertification {
   payoutDestinationVerified: boolean;
   payoutStatus: 'ACTIVE' | 'RESTRICTED' | 'DISABLED';
   restrictions: 'NONE' | string;
-  verifiedAt: string;
+  payoutOnboardingCertified: boolean; // PAYOUT_ONBOARDING_CERTIFIED = true (proves evidence integrity, not current live Stripe truth)
+  certifiedAt: string;                // ISO 8601
+  validUntil: string;                 // ISO 8601 (30-day periodic revalidation window)
+  lastRevalidatedAt: string;          // ISO 8601
   evidenceRef: string;
-  evidenceHash: string; // SHA-256
+  evidenceHash: string;               // SHA-256 of onboarding artifact
   notes?: string;
 }
 
 export class PayoutCertificationRegistry {
   /**
    * Authoritative repository of human-verified external payout onboarding records.
-   * Cryptographically bound to evidence artifact hashes.
+   * Proves evidence integrity: this certification refers to this exact onboarding artifact.
+   * Requires periodic revalidation every 30 days to avoid stale authorization.
    */
   private static readonly CERTIFIED_RECORDS: Record<string, ProviderPayoutCertification> = {
     'OPIRE': {
@@ -48,7 +52,10 @@ export class PayoutCertificationRegistry {
       payoutDestinationVerified: true,
       payoutStatus: 'ACTIVE',
       restrictions: 'NONE',
-      verifiedAt: '2026-09-04T17:38:21Z',
+      payoutOnboardingCertified: true,
+      certifiedAt: '2026-09-04T17:38:21Z',
+      validUntil: '2026-10-04T17:38:21Z', // 30-day revalidation window
+      lastRevalidatedAt: '2026-09-04T17:38:21Z',
       evidenceRef: 'screenshot://media_1788543478981.png#acct_1UBrw4ALwILou3dU',
       evidenceHash: '529ed86bb1d0e5b4369c3c62e6f63654394260808be8182a8134917fbbb9ead1',
       notes: 'Stripe Express account onboarded via Opire; PAN verified for India individual Ashwani Kumar; payout destination active with no outstanding restrictions.',
@@ -56,13 +63,14 @@ export class PayoutCertificationRegistry {
   };
 
   /**
-   * Verify whether a provider has a valid, active, unrestricted payout certification.
-   * If evidenceRef is passed, it must match the certified evidenceRef or certified hash.
+   * Verify whether a provider has a valid, active, unrestricted payout onboarding certification.
+   * Checks evidence integrity, non-expired revalidation window, and matching evidenceRef.
    */
   public static verifyCertification(provider: string, providedEvidenceRef?: string): {
     valid: boolean;
     record?: ProviderPayoutCertification;
     reason?: string;
+    payoutOnboardingCertified?: boolean;
   } {
     const key = provider.toUpperCase();
     const cert = this.CERTIFIED_RECORDS[key];
@@ -71,6 +79,27 @@ export class PayoutCertificationRegistry {
       return {
         valid: false,
         reason: `No certified payout onboarding record found for provider '${key}'.`,
+      };
+    }
+
+    // CEO P0-2: Periodic revalidation & expiry check. A stale screenshot cannot authorize payouts forever.
+    const nowMs = Date.now();
+    const validUntilMs = Date.parse(cert.validUntil);
+    if (!isNaN(validUntilMs) && nowMs > validUntilMs) {
+      return {
+        valid: false,
+        record: cert,
+        payoutOnboardingCertified: false,
+        reason: `Provider '${key}' onboarding certification expired on ${cert.validUntil} (validity window exceeded). Periodic revalidation required.`,
+      };
+    }
+
+    if (!cert.payoutOnboardingCertified) {
+      return {
+        valid: false,
+        record: cert,
+        payoutOnboardingCertified: false,
+        reason: `Provider '${key}' onboarding certification is inactive.`,
       };
     }
 
@@ -116,6 +145,7 @@ export class PayoutCertificationRegistry {
     return {
       valid: true,
       record: cert,
+      payoutOnboardingCertified: true,
     };
   }
 

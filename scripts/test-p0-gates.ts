@@ -7,6 +7,7 @@ import { AcceptanceCriteriaGate } from '../src/lib/engine/acceptance-criteria-ga
 import { PreSolveGate } from '../src/lib/engine/pre-solve-gate';
 import { ProviderReadinessMonitor } from '../src/lib/engine/provider-readiness-monitor';
 import { ClaimProtocolGate } from '../src/lib/engine/claim-protocol-gate';
+import { PayoutCertificationRegistry } from '../src/lib/engine/payout-certification-registry';
 
 async function runTests() {
   console.log('================================================================');
@@ -147,6 +148,34 @@ admin#6 — Orbit auth deep-link
   });
   assert(singleResMissingIssue.paymentScopeConfirmed === false, 'P0-1: Missing providerIssueNumber fails closed');
 
+  // G. CEO P0-1: Permissive suffix-only / repo-name-only matching MUST FAIL (no endsWith)
+  const singleResSuffixOnly = EpicSubtaskResolver.resolve({
+    issueNumber: 42,
+    issueTitle: 'Fix button color on login page',
+    issueBody: 'The login button is blue but should be green.',
+    bountyAmount: 50,
+    providerBountyVerified: true,
+    providerRepository: 'TargetRepo', // Missing owner segment!
+    targetRepository: 'TargetOrg/TargetRepo',
+    providerIssueNumber: 42,
+    authoritativeRewardAmount: 50,
+  });
+  assert(singleResSuffixOnly.paymentScopeConfirmed === false, 'P0-1: Single segment / suffix-only repo name fails canonicalization');
+
+  // H. CEO P0-1: Mismatched owner with same repo name MUST FAIL
+  const singleResMismatchedOwner = EpicSubtaskResolver.resolve({
+    issueNumber: 42,
+    issueTitle: 'Fix button color on login page',
+    issueBody: 'The login button is blue but should be green.',
+    bountyAmount: 50,
+    providerBountyVerified: true,
+    providerRepository: 'AttackerFork/TargetRepo',
+    targetRepository: 'TargetOrg/TargetRepo',
+    providerIssueNumber: 42,
+    authoritativeRewardAmount: 50,
+  });
+  assert(singleResMismatchedOwner.paymentScopeConfirmed === false, 'P0-1: Mismatched owner with same repo name strictly fails');
+
   // ────────────────────────────────────────────────────────────────
   // Test 2: AcceptanceCriteriaGate — Stage 1 (Pre-Solve Feasibility)
   // ────────────────────────────────────────────────────────────────
@@ -225,6 +254,14 @@ No changes outside play/public/ and the HTML entry file.
   const readinessWithEvidence = ProviderReadinessMonitor.checkAll();
   assert(readinessWithEvidence.providers['OPIRE'].status === 'READY', 'Opire reported as READY when documented evidence matches certified record');
   assert(readinessWithEvidence.totalExecutableProviders >= 1, 'Total executable providers >= 1 when Opire is verified');
+
+  // D. CEO P0-2: Verify honest semantics: PAYOUT_ONBOARDING_CERTIFIED = true (evidence integrity, not live Stripe state)
+  const opireCert = PayoutCertificationRegistry.verifyCertification('OPIRE', process.env.OPIRE_STRIPE_EVIDENCE_REF);
+  assert(opireCert.valid === true, 'P0-2: Opire onboarding certification is valid');
+  assert(opireCert.payoutOnboardingCertified === true, 'P0-2: Honest semantics: payoutOnboardingCertified = true');
+  assert(Boolean(opireCert.record?.certifiedAt), 'P0-2: Certified timestamp exists');
+  assert(Boolean(opireCert.record?.validUntil), 'P0-2: Expiry validUntil window exists (30-day periodic revalidation)');
+
   if (oldOpireEvidence) process.env.OPIRE_STRIPE_EVIDENCE_REF = oldOpireEvidence;
 
   // ────────────────────────────────────────────────────────────────
