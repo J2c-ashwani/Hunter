@@ -145,6 +145,7 @@ async function executeDaemonCycle() {
           payout_certainty: cand.payout_certainty || 70,
           risk_score: cand.risk_score || 20,
           funding_class: cand.funding_class || 'UNVERIFIED_BOUNTY',
+          title: cand.title,
           description: cand.description || cand.status_reason || '',
         });
 
@@ -170,9 +171,10 @@ async function executeDaemonCycle() {
         } else {
           if (!evalResult.checklist.realBountyActive && evalResult.bountyResult?.rejectionCategory) {
             console.log(`[Daemon]    ✗ Voiding false positive ${cand.id}: ${evalResult.bountyResult.rejectionCategory}`);
+            const preservedAmount = evalResult.authoritativeAmount > 0 ? evalResult.authoritativeAmount : (cand.reward_amount || 0);
             await db.execute(`
-              UPDATE opportunities SET status = ?, status_reason = ?, reward_amount = 0, updated_at = ? WHERE id = ?
-            `, [evalResult.bountyResult.rejectionCategory, evalResult.blockers.join('; '), now, cand.id]);
+              UPDATE opportunities SET status = ?, status_reason = ?, reward_amount = ?, updated_at = ? WHERE id = ?
+            `, [evalResult.bountyResult.rejectionCategory, evalResult.blockers.join('; '), preservedAmount, now, cand.id]);
           } else if (!evalResult.checklist.payoutRailReady) {
             console.log(`[Daemon]    ✗ Payout rail blocked for ${cand.id}: ${evalResult.blockers[0]}`);
             await db.execute(`
