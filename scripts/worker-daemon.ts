@@ -49,6 +49,7 @@ let cycleCount = 0;
 async function executeDaemonCycle() {
   cycleCount++;
   const timestamp = new Date().toISOString();
+  const now = timestamp;
   const db = getDb();
 
   console.log(`\n[${timestamp}] --- Autonomous Cycle #${cycleCount} ---`);
@@ -239,18 +240,28 @@ process.on('unhandledRejection', (reason) => {
   console.error('[Daemon] Unhandled rejection (survived):', reason);
 });
 
+const isOnce = process.argv.includes('--once');
+
 // Initial cycle (wrapped to prevent crash on first run)
 executeDaemonCycle().catch((err) => {
   console.error('[Daemon] Initial cycle failed (will retry on next interval):', err.message);
+}).finally(async () => {
+  if (isOnce) {
+    console.log('[Daemon] Single-cycle run (--once) completed. Exiting.');
+    await closeDb();
+    process.exit(0);
+  }
 });
 
-// Continuous 24/7 background interval (every 90s — longer interval to avoid Supabase rate limits)
-const INTERVAL_MS = 90 * 1000;
-setInterval(() => {
-  executeDaemonCycle().catch((err) => {
-    console.error('[Daemon] Cycle failed (will retry):', err.message);
-  });
-}, INTERVAL_MS);
+if (!isOnce) {
+  // Continuous 24/7 background interval (every 90s — longer interval to avoid Supabase rate limits)
+  const INTERVAL_MS = 90 * 1000;
+  setInterval(() => {
+    executeDaemonCycle().catch((err) => {
+      console.error('[Daemon] Cycle failed (will retry):', err.message);
+    });
+  }, INTERVAL_MS);
+}
 
 process.on('SIGINT', async () => {
   console.log('\n[Daemon] Received SIGINT. Gracefully shutting down worker supervisor...');
