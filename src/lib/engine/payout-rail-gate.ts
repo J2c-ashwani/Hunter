@@ -1,3 +1,5 @@
+import { PayoutCertificationRegistry } from './payout-certification-registry';
+
 export interface CryptoPayoutConfig {
   asset: string;         // e.g. 'USDC', 'USDT', 'XDC'
   network: string;       // e.g. 'ethereum', 'polygon', 'solana', 'xdc'
@@ -122,6 +124,19 @@ export class PayoutRailGate {
         onboardingComplete: false,
         countryAccepted: true,
         blockerReason: `${providerPrefix}_PAYOUT_READY = UNVERIFIED. External verification and documented proof reference required: account exists, details_submitted=true, payouts_enabled=true, currently_due=[], past_due=[], external payout destination confirmed. Set ${providerPrefix}_STRIPE_EXTERNALLY_VERIFIED=true and ${providerPrefix}_STRIPE_EVIDENCE_REF with documented evidence citation.`,
+      };
+    }
+
+    // CEO MANDATORY P0-4: Validate against authoritative cryptographic certification registry
+    const certResult = PayoutCertificationRegistry.verifyCertification(providerPrefix, evidenceRef);
+    if (!certResult.valid) {
+      return {
+        receivable: false,
+        configuredRail: 'STRIPE_CONNECT',
+        accountLinked: Boolean(certResult.record?.stripeAccountId),
+        onboardingComplete: false,
+        countryAccepted: certResult.record?.country === 'IN',
+        blockerReason: `${providerPrefix}_PAYOUT_READY = UNVERIFIED: ${certResult.reason}`,
       };
     }
 

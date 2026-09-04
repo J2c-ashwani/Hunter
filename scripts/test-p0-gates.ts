@@ -119,6 +119,34 @@ admin#6 — Orbit auth deep-link
   });
   assert(singleResVerified.paymentScopeConfirmed === true, 'Single issue with exact provider mapping has paymentScopeConfirmed = true');
 
+  // E. CEO P0-1: Missing providerRepository MUST FAIL CLOSED (no fail-open)
+  const singleResMissingRepo = EpicSubtaskResolver.resolve({
+    issueNumber: 42,
+    issueTitle: 'Fix button color on login page',
+    issueBody: 'The login button is blue but should be green.',
+    bountyAmount: 50,
+    providerBountyVerified: true,
+    providerRepository: undefined,
+    targetRepository: 'TargetOrg/TargetRepo',
+    providerIssueNumber: 42,
+    authoritativeRewardAmount: 50,
+  });
+  assert(singleResMissingRepo.paymentScopeConfirmed === false, 'P0-1: Missing providerRepository fails closed');
+
+  // F. CEO P0-1: Missing providerIssueNumber MUST FAIL CLOSED (no fail-open)
+  const singleResMissingIssue = EpicSubtaskResolver.resolve({
+    issueNumber: 42,
+    issueTitle: 'Fix button color on login page',
+    issueBody: 'The login button is blue but should be green.',
+    bountyAmount: 50,
+    providerBountyVerified: true,
+    providerRepository: 'TargetOrg/TargetRepo',
+    targetRepository: 'TargetOrg/TargetRepo',
+    providerIssueNumber: undefined,
+    authoritativeRewardAmount: 50,
+  });
+  assert(singleResMissingIssue.paymentScopeConfirmed === false, 'P0-1: Missing providerIssueNumber fails closed');
+
   // ────────────────────────────────────────────────────────────────
   // Test 2: AcceptanceCriteriaGate — Stage 1 (Pre-Solve Feasibility)
   // ────────────────────────────────────────────────────────────────
@@ -186,10 +214,16 @@ No changes outside play/public/ and the HTML entry file.
   assert(readinessNoEvidence.providers['OPIRE'].status === 'UNVERIFIED', 'Opire reported as UNVERIFIED when OPIRE_STRIPE_EVIDENCE_REF is missing');
   assert(readinessNoEvidence.providers['OPIRE'].reason?.includes('UNVERIFIED') === true, 'Reason explicitly explains unverified payout status');
 
-  // B. Opire with documented evidence reference reports READY
+  // B. Opire with arbitrary non-certified evidence reference reports UNVERIFIED (CEO P0-4)
+  process.env.OPIRE_STRIPE_EVIDENCE_REF = 'arbitrary_fake_evidence_string_without_certification';
+  const readinessFakeEvidence = ProviderReadinessMonitor.checkAll();
+  assert(readinessFakeEvidence.providers['OPIRE'].status === 'UNVERIFIED', 'P0-4: Opire rejects arbitrary non-certified evidence string');
+  assert(readinessFakeEvidence.providers['OPIRE'].reason?.includes('Provided evidence reference does not match') === true, 'P0-4: Reason cites non-matching evidence reference');
+
+  // C. Opire with documented evidence reference matching certified record reports READY
   process.env.OPIRE_STRIPE_EVIDENCE_REF = 'screenshot://media_1788543478981.png#acct_1UBrw4ALwILou3dU';
   const readinessWithEvidence = ProviderReadinessMonitor.checkAll();
-  assert(readinessWithEvidence.providers['OPIRE'].status === 'READY', 'Opire reported as READY when documented evidence is provided');
+  assert(readinessWithEvidence.providers['OPIRE'].status === 'READY', 'Opire reported as READY when documented evidence matches certified record');
   assert(readinessWithEvidence.totalExecutableProviders >= 1, 'Total executable providers >= 1 when Opire is verified');
   if (oldOpireEvidence) process.env.OPIRE_STRIPE_EVIDENCE_REF = oldOpireEvidence;
 

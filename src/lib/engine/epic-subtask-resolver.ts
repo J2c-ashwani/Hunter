@@ -70,13 +70,17 @@ export class EpicSubtaskResolver {
     const isVerified = providerBountyVerified === true;
     const effectiveAmount = authoritativeRewardAmount ?? bountyAmount;
     const hasPositiveReward = effectiveAmount > 0;
-    const issueMatches = providerIssueNumber === undefined || providerIssueNumber === issueNumber;
+    const issueMatches = Number.isInteger(providerIssueNumber) && providerIssueNumber === issueNumber;
 
-    let repoMatches = true;
+    let repoMatches = false;
     if (providerRepository && targetRepository) {
       const normProvider = providerRepository.toLowerCase().replace(/\.git$/, '').trim();
       const normTarget = targetRepository.toLowerCase().replace(/\.git$/, '').trim();
-      repoMatches = normProvider === normTarget || normProvider.endsWith('/' + normTarget) || normTarget.endsWith('/' + normProvider);
+      repoMatches = Boolean(normProvider) && Boolean(normTarget) && (
+        normProvider === normTarget ||
+        normProvider.endsWith('/' + normTarget) ||
+        normTarget.endsWith('/' + normProvider)
+      );
     }
 
     const providerMappingValid = isVerified && hasPositiveReward && issueMatches && repoMatches;
@@ -90,7 +94,7 @@ export class EpicSubtaskResolver {
     );
 
     if (!isEpic) {
-      // CEO DIRECTIVE 2: SINGLE ISSUE != AUTOMATIC PAYMENT_SCOPE_CONFIRMED
+      // CEO DIRECTIVE 2 & P0-1: SINGLE ISSUE != AUTOMATIC PAYMENT_SCOPE_CONFIRMED (FAIL-CLOSED)
       if (!providerMappingValid) {
         let reason = 'PAYMENT_SCOPE_UNCONFIRMED: ';
         if (!isVerified) {
@@ -98,9 +102,9 @@ export class EpicSubtaskResolver {
         } else if (!hasPositiveReward) {
           reason += `Authoritative reward amount is $${effectiveAmount} (must be > 0).`;
         } else if (!issueMatches) {
-          reason += `Provider bounty record issue #${providerIssueNumber} does not match target issue #${issueNumber}.`;
+          reason += `Provider bounty record issue #${providerIssueNumber ?? 'MISSING'} does not match target issue #${issueNumber}.`;
         } else {
-          reason += `Provider repo '${providerRepository}' does not match target repo '${targetRepository}'.`;
+          reason += `Provider repo '${providerRepository ?? 'MISSING'}' does not match target repo '${targetRepository ?? 'MISSING'}'.`;
         }
 
         return {

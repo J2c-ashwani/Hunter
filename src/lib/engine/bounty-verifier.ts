@@ -383,7 +383,10 @@ export class AuthoritativeBountyVerifier {
         if (Array.isArray(comments)) {
           const opireBotComment = comments.find((c: any) => {
             const author = (c.user?.login || '').toLowerCase();
-            return author === 'opire[bot]' || author === 'opire-dev[bot]' || author === 'opire-bot';
+            const isOpire = author === 'opire[bot]' || author === 'opire-dev[bot]' || author === 'opire-bot' || author === 'opirebot[bot]' || author.startsWith('opire');
+            if (!isOpire) return false;
+            const body = (c.body || '').toLowerCase();
+            return !body.includes('ups') && !body.includes('cannot create') && !body.includes('does not have any reward');
           });
 
           if (opireBotComment) {
