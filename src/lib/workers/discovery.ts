@@ -12,6 +12,8 @@ import { CompetitionAdapter } from '../adapters/competition';
 import { LiveSecurityBountyAdapter, LiveSettlementPublicAdapter } from '../adapters/live-sources';
 import { AlgoraFundedIssueAdapter } from '../adapters/algora';
 import { MultiPlatformBountyAdapter } from '../adapters/multi-platform';
+import { SuperteamEarnAdapter } from '../adapters/superteam';
+import { IssueHuntAdapter } from '../adapters/issuehunt';
 import { VerificationEngine } from '../engine/verification';
 import { EligibilityEngine } from '../engine/eligibility';
 import { ScoringEngine } from '../engine/scoring';
@@ -25,6 +27,10 @@ import { randomUUID } from 'crypto';
 
 export class DiscoveryWorker {
   private adapters = [
+    new SuperteamEarnAdapter(),
+    new IssueHuntAdapter(),
+    new MultiPlatformBountyAdapter(),
+    new AlgoraFundedIssueAdapter(),
     new SettlementAdapter(),
     new BountyAdapter(),
     new RebateAdapter(),
@@ -32,8 +38,6 @@ export class DiscoveryWorker {
     new CompetitionAdapter(),
     new LiveSecurityBountyAdapter(),
     new LiveSettlementPublicAdapter(),
-    new AlgoraFundedIssueAdapter(),
-    new MultiPlatformBountyAdapter(),
   ];
 
   public async runDiscoveryCycle(): Promise<{

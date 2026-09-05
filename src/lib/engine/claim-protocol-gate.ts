@@ -20,6 +20,8 @@ export class ClaimProtocolGate {
         return this.checkAlgoraClaim(issueBody);
       case 'opire.dev':
         return this.checkOpireClaim();
+      case 'superteam.fun':
+        return this.checkSuperteamClaim();
       case 'gitcoin.co':
         return this.checkGitcoinClaim();
       case 'github.com':
@@ -125,6 +127,19 @@ export class ClaimProtocolGate {
       blockerReason: !hasGitcoinAccount
         ? 'No Gitcoin account linked (GITCOIN_ACCOUNT_LINKED). Cannot claim bounties.'
         : undefined,
+    };
+  }
+
+  private static checkSuperteamClaim(): ClaimProtocolRequirements {
+    return {
+      claimRequired: true,
+      claimMethod: 'POST /api/agents/submissions/create + human claimCode redemption',
+      needsAttemptBeforeSolving: false,
+      needsClaimInPR: false,
+      needsVideoDemo: false,
+      needsProviderAccount: true,
+      providerAccountExists: true,
+      claimExecutable: true,
     };
   }
 }

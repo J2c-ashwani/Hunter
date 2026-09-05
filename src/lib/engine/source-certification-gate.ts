@@ -1,0 +1,194 @@
+/**
+ * Source Certification Gate (Level 1 of 2-Level Gate Architecture) (P0-3)
+ * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ *
+ * Evaluates the marketplace/provider ONCE to determine if it is a certified,
+ * production-grade, authorized revenue channel before any listings from that
+ * channel can be considered.
+ */
+
+export interface SourceCertificationChecklist {
+  automationPermitted: boolean;
+  officialProtocolAvailable: boolean;
+  operatorEligible: boolean;
+  payoutMechanismUnderstood: boolean;
+  credentialsWorking: boolean;
+  payoutSetupPossible: boolean;
+  providerPolicyAcceptable: boolean;
+  sourceProductionGrade: boolean;
+}
+
+export interface SourceCertificationResult {
+  certified: boolean;
+  provider: string;
+  checklist: SourceCertificationChecklist;
+  blockerReasons: string[];
+  status: 'CERTIFIED' | 'POLICY_BLOCKED' | 'SOURCE_CERTIFICATION_REQUIRED' | 'REJECTED';
+}
+
+export class SourceCertificationGate {
+  /**
+   * Certifies a provider once.
+   */
+  public static certifySource(providerDomain: string): SourceCertificationResult {
+    const domain = providerDomain.toLowerCase();
+
+    switch (domain) {
+      case 'superteam.fun':
+      case 'superteam': {
+        const apiKeySet = Boolean(process.env.SUPERTEAM_API_KEY);
+        const checklist: SourceCertificationChecklist = {
+          automationPermitted: true, // Official agent API documented in skill.md
+          officialProtocolAvailable: true, // POST /api/agents, GET /api/agents/listings/live
+          operatorEligible: true, // Superteam Earn operates globally including India
+          payoutMechanismUnderstood: true, // Human claim page BASE_URL/earn/claim/<claimCode>
+          credentialsWorking: apiKeySet, // Verified via API key presence or registration flow
+          payoutSetupPossible: true, // One-time talent profile claim
+          providerPolicyAcceptable: true, // Official skill explicitly invites agent participation
+          sourceProductionGrade: true, // Active live platform with real prizes
+        };
+
+        const blockers: string[] = [];
+        if (!checklist.credentialsWorking) {
+          blockers.push('Superteam credentials not yet initialized (idempotent registration required).');
+        }
+
+        return {
+          certified: blockers.length === 0,
+          provider: 'superteam.fun',
+          checklist,
+          blockerReasons: blockers,
+          status: blockers.length === 0 ? 'CERTIFIED' : 'SOURCE_CERTIFICATION_REQUIRED',
+        };
+      }
+
+      case 'opire.dev':
+      case 'opire': {
+        const opireLinked = process.env.OPIRE_ACCOUNT_LINKED === 'true';
+        const opireAuth = process.env.OPIRE_AUTOMATION_AUTHORIZED === 'true';
+        const opireStripe = process.env.OPIRE_STRIPE_EXTERNALLY_VERIFIED === 'true';
+
+        const checklist: SourceCertificationChecklist = {
+          automationPermitted: opireAuth,
+          officialProtocolAvailable: true, // /claim in PR
+          operatorEligible: true, // Stripe Express onboarded for India
+          payoutMechanismUnderstood: true, // Stripe Connect
+          credentialsWorking: opireLinked,
+          payoutSetupPossible: opireStripe,
+          providerPolicyAcceptable: true,
+          sourceProductionGrade: true,
+        };
+
+        const blockers: string[] = [];
+        if (!opireLinked) blockers.push('OPIRE_ACCOUNT_LINKED is not true.');
+        if (!opireAuth) blockers.push('OPIRE_AUTOMATION_AUTHORIZED is not true.');
+        if (!opireStripe) blockers.push('OPIRE_STRIPE_EXTERNALLY_VERIFIED is not true.');
+
+        return {
+          certified: blockers.length === 0,
+          provider: 'opire.dev',
+          checklist,
+          blockerReasons: blockers,
+          status: blockers.length === 0 ? 'CERTIFIED' : 'POLICY_BLOCKED',
+        };
+      }
+
+      case 'algora.io':
+      case 'algora': {
+        const hasPermissionRef = Boolean(process.env.ALGORA_DOCUMENTED_PERMISSION_REF);
+        const algoraLinked = process.env.ALGORA_ACCOUNT_LINKED === 'true';
+        const algoraAuth = process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true';
+        const algoraStripe = process.env.ALGORA_STRIPE_EXTERNALLY_VERIFIED === 'true';
+
+        const checklist: SourceCertificationChecklist = {
+          automationPermitted: hasPermissionRef && algoraAuth,
+          officialProtocolAvailable: true, // /attempt + /claim
+          operatorEligible: true, // Stripe Express onboarded
+          payoutMechanismUnderstood: true, // Stripe Connect
+          credentialsWorking: algoraLinked,
+          payoutSetupPossible: algoraStripe,
+          providerPolicyAcceptable: hasPermissionRef,
+          sourceProductionGrade: true,
+        };
+
+        const blockers: string[] = [];
+        if (!hasPermissionRef) blockers.push('ALGORA_DOCUMENTED_PERMISSION_REF is unset (policy freeze).');
+        if (!algoraLinked) blockers.push('ALGORA_ACCOUNT_LINKED is not true.');
+        if (!algoraAuth) blockers.push('ALGORA_AUTOMATION_AUTHORIZED is not true.');
+        if (!algoraStripe) blockers.push('ALGORA_STRIPE_EXTERNALLY_VERIFIED is not true.');
+
+        return {
+          certified: blockers.length === 0,
+          provider: 'algora.io',
+          checklist,
+          blockerReasons: blockers,
+          status: blockers.length === 0 ? 'CERTIFIED' : 'POLICY_BLOCKED',
+        };
+      }
+
+      case 'issuehunt.io':
+      case 'issuehunt': {
+        // CEO Correction 9: IssueHunt is treated as SOURCE_CERTIFICATION_REQUIRED
+        return {
+          certified: false,
+          provider: 'issuehunt.io',
+          checklist: {
+            automationPermitted: false, // No documented agent API verified yet
+            officialProtocolAvailable: false,
+            operatorEligible: true,
+            payoutMechanismUnderstood: false,
+            credentialsWorking: false,
+            payoutSetupPossible: false,
+            providerPolicyAcceptable: false,
+            sourceProductionGrade: false, // Stale issue board from historical audit
+          },
+          blockerReasons: [
+            'IssueHunt source certification required: No documented agent API, stale issue board, unverified machine-submission protocol.',
+          ],
+          status: 'SOURCE_CERTIFICATION_REQUIRED',
+        };
+      }
+
+      case 'github.com': {
+        // GitHub is a code host, NOT a payment provider.
+        return {
+          certified: false,
+          provider: 'github.com',
+          checklist: {
+            automationPermitted: true,
+            officialProtocolAvailable: true,
+            operatorEligible: true,
+            payoutMechanismUnderstood: false, // GitHub has no escrow or contributor payouts
+            credentialsWorking: true,
+            payoutSetupPossible: false,
+            providerPolicyAcceptable: true,
+            sourceProductionGrade: true,
+          },
+          blockerReasons: [
+            'GitHub is a code host, not a payment provider. Lacks escrow or native payout mechanism.',
+          ],
+          status: 'REJECTED',
+        };
+      }
+
+      default: {
+        return {
+          certified: false,
+          provider: providerDomain,
+          checklist: {
+            automationPermitted: false,
+            officialProtocolAvailable: false,
+            operatorEligible: false,
+            payoutMechanismUnderstood: false,
+            credentialsWorking: false,
+            payoutSetupPossible: false,
+            providerPolicyAcceptable: false,
+            sourceProductionGrade: false,
+          },
+          blockerReasons: [`Unknown provider '${providerDomain}' — not registered in SourceCertificationGate.`],
+          status: 'REJECTED',
+        };
+      }
+    }
+  }
+}

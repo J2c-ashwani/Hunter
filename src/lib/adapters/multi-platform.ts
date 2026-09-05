@@ -155,8 +155,8 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               fundingClass: 'UNVERIFIED_BOUNTY',
               payerReputationPasses: true,
               isAuthorizedFundedProgram: false,
-              programScopeVerified: true,
-              automationAllowed: true, // Real bounty label on real repo = go
+              programScopeVerified: false,
+              automationAllowed: false, // Permanently RESEARCH_DISCOVERY_ONLY, NEVER_DIRECTLY_EXECUTABLE
               issueAgeMinutes,
               payerPayoutProbability: 0.40,
             });
@@ -278,7 +278,8 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
             seenUrls.add(issueUrl);
 
             const amount = parseFloat(bounty.amount || bounty.price || '0');
-            if (amount <= 0) continue;
+            // P0-6: Authoritative reward >= $20 floor
+            if (amount < 20) continue;
 
             const repoName = bounty.repository || bounty.project || 'unknown';
             if (HardPolicyEngine.isHoneypotOrFixture(repoName) || HardPolicyEngine.isHoneypotOrFixture(issueUrl)) continue;
