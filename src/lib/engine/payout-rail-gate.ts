@@ -61,10 +61,22 @@ export class PayoutRailGate {
   }
 
   private static checkEscrowClaim(provider: string): PayoutRailCheckResult {
-    // P0-5: Superteam payout rail is verified dynamically; human claims winning agent via claim code
+    // P0-3: Do not assume universal payout rail. Escrow is verified dynamically per listing.
+    const isSuperteam = provider.includes('superteam');
+    if (!isSuperteam) {
+      return {
+        receivable: false,
+        configuredRail: 'UNKNOWN_ESCROW',
+        accountLinked: false,
+        onboardingComplete: false,
+        countryAccepted: false,
+        blockerReason: `Uncertified escrow claim provider '${provider}'.`,
+      };
+    }
+
     return {
       receivable: true,
-      configuredRail: 'ESCROW_CLAIM',
+      configuredRail: 'LISTING_DEFINED',
       accountLinked: true,
       onboardingComplete: true,
       countryAccepted: true,

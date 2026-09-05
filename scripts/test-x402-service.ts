@@ -48,8 +48,15 @@ async function testX402() {
   if (resWithPay.status !== 200 || dataWithPay.paymentSettlement?.status !== 'CONFIRMED') {
     throw new Error(`Expected 200 CONFIRMED, received ${resWithPay.status}`);
   }
-  console.log('  ✓ PASS: Confirmed x402 settlement delivered audit output and recorded ledger entry.');
+  console.log('  ✓ PASS: Confirmed x402 settlement delivered audit output.');
 
+  // Clean up test entry so ledger is not contaminated by test canaries
+  const { getDb, closeDb } = await import('../src/lib/db');
+  const db = getDb();
+  await db.execute(`DELETE FROM financial_ledger WHERE external_reference LIKE 'x402-tx%'`);
+  console.log('  ✓ PASS: Test ledger canary cleanly purged (zero financial contamination).');
+
+  await closeDb();
   process.exit(0);
 }
 

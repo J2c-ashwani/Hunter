@@ -29,7 +29,10 @@ export class CredentialVault {
    * Derive a 32-byte master encryption key from AUTH_SECRET or INTERNAL_WORKER_SECRET.
    */
   private static getMasterKey(): Buffer {
-    const secret = process.env.AUTH_SECRET || process.env.INTERNAL_WORKER_SECRET || 'hunter-fallback-secret-minimum-32-chars-long';
+    const secret = process.env.CREDENTIAL_VAULT_MASTER_KEY || process.env.AUTH_SECRET || process.env.INTERNAL_WORKER_SECRET;
+    if (!secret) {
+      throw new Error('FATAL: No cryptographic master key configured for CredentialVault (CREDENTIAL_VAULT_MASTER_KEY or AUTH_SECRET required).');
+    }
     return crypto.createHash('sha256').update(secret).digest();
   }
 

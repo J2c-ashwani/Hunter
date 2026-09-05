@@ -115,7 +115,7 @@ export async function POST(req: NextRequest) {
         nowIso,
         null,
         null,
-        'BANK_RECEIVED',
+        'CRYPTO_WALLET_RECEIVED',
         requiredPriceUsd,
         0.0,
         requiredPriceUsd,
