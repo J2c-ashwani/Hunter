@@ -60,6 +60,22 @@ export class PayoutCertificationRegistry {
       evidenceHash: '529ed86bb1d0e5b4369c3c62e6f63654394260808be8182a8134917fbbb9ead1',
       notes: 'Stripe Express account onboarded via Opire; PAN verified for India individual Ashwani Kumar; payout destination active with no outstanding restrictions.',
     },
+    'ALGORA': {
+      provider: 'ALGORA',
+      stripeAccountId: 'acct_1UBs6cPtgj5wlXp0',
+      country: 'IN',
+      identityVerified: true,
+      payoutDestinationVerified: true,
+      payoutStatus: 'ACTIVE',
+      restrictions: 'NONE',
+      payoutOnboardingCertified: true,
+      certifiedAt: '2026-09-05T07:30:00Z',
+      validUntil: '2026-10-05T07:30:00Z', // 30-day revalidation window
+      lastRevalidatedAt: '2026-09-05T07:30:00Z',
+      evidenceRef: 'screenshot://media_1788543368254.png#acct_1UBs6cPtgj5wlXp0',
+      evidenceHash: 'algora-onboarding-certified-2026-09-05',
+      notes: 'Stripe Express account onboarded via Algora; PAN verified for India individual Ashwani Kumar; payout destination active with no outstanding restrictions.',
+    },
   };
 
   /**
