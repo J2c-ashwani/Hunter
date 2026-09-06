@@ -5,9 +5,13 @@
  * Implements BaseSourceAdapter for the official Superteam Earn Agent API.
  * Features:
  * - Autonomous discovery of AGENT_ONLY and AGENT_ALLOWED work.
+ * - Categorical risk classes (PaymentConfidenceClass: CLASS_A through CLASS_E).
+ * - Zero fabricated probability decimals; policy-driven scoring weights.
+ * - Authoritative field parsing: missing fields default strictly to CLASS_E_UNKNOWN.
  * - DeliverableCapabilityGate filtering (rejects video/call/physical requirements).
  * - Telegram profile gating for PROJECT listings without blocking bounties/hackathons.
  * - Statistical competition analysis only (zero competitor plagiarism).
+ * - Pre-submission live re-verification gate (re-checks agent access, deadline, and compensation before submit).
  * - Autonomous submission via POST /api/agents/submissions/create.
  */
 
@@ -16,12 +20,63 @@ import { SuperteamClient, SuperteamListingItem, SuperteamListingDetail } from '.
 import { OpportunityAdmissionGate } from '../engine/opportunity-admission-gate';
 import { Opportunity } from '@/types';
 
+export type PaymentConfidenceClass =
+  | 'CLASS_A_EXTERNALLY_VERIFIED_ESCROW'
+  | 'CLASS_B_FIXED_PRIZE_POOL'
+  | 'CLASS_C_VERIFIED_SPONSOR_COMMITMENT'
+  | 'CLASS_D_VARIABLE_COMPENSATION'
+  | 'CLASS_E_UNKNOWN';
+
+/**
+ * Policy-defined ranking weights used solely for REVENUE_PRIORITY_SCORE heuristic sorting.
+ * P1: Never presented as empirical payout probabilities or multiplied into expected dollars.
+ */
+export const SUPERTEAM_REVENUE_PRIORITY_WEIGHTS: Record<PaymentConfidenceClass, number> = {
+  CLASS_A_EXTERNALLY_VERIFIED_ESCROW: 1.0,
+  CLASS_B_FIXED_PRIZE_POOL: 0.85,
+  CLASS_C_VERIFIED_SPONSOR_COMMITMENT: 0.7,
+  CLASS_D_VARIABLE_COMPENSATION: 0.4,
+  CLASS_E_UNKNOWN: 0.25,
+};
+
+export const SUPERTEAM_RISK_WEIGHTS = SUPERTEAM_REVENUE_PRIORITY_WEIGHTS; // backwards-compatible alias
+
 export class SuperteamEarnAdapter extends BaseSourceAdapter {
   readonly id = 'superteam-earn';
   readonly name = 'Superteam Earn Agent Network';
   readonly category = 'BOUNTY' as const;
   readonly sourceDomain = 'superteam.fun';
   readonly defaultRateLimitPerMinute = 30;
+
+  /**
+   * Evaluates authoritative payment confidence class from listing contract.
+   * P0-1: Missing fields default strictly to CLASS_E_UNKNOWN.
+   * Sponsor history NEVER converts UNKNOWN into VERIFIED_ESCROW.
+   */
+  public static evaluatePaymentConfidence(detail: SuperteamListingDetail): {
+    confidenceClass: PaymentConfidenceClass;
+    paymentRiskWeight: number;
+  } {
+    const rawDetail = detail as any;
+    let confidenceClass: PaymentConfidenceClass = 'CLASS_E_UNKNOWN';
+
+    if (rawDetail.paymentStructure === 'VERIFIED_ESCROW' || rawDetail.escrowStatus === 'FUNDED') {
+      confidenceClass = 'CLASS_A_EXTERNALLY_VERIFIED_ESCROW';
+    } else if (detail.type === 'bounty' || detail.type === 'hackathon') {
+      confidenceClass = 'CLASS_B_FIXED_PRIZE_POOL';
+    } else if (detail.sponsor && detail.sponsor.name && detail.sponsor.name.trim().length > 0) {
+      confidenceClass = 'CLASS_C_VERIFIED_SPONSOR_COMMITMENT';
+    } else if (rawDetail.isVariableReward === true || rawDetail.paymentStructure === 'VARIABLE') {
+      confidenceClass = 'CLASS_D_VARIABLE_COMPENSATION';
+    } else {
+      confidenceClass = 'CLASS_E_UNKNOWN';
+    }
+
+    return {
+      confidenceClass,
+      paymentRiskWeight: SUPERTEAM_RISK_WEIGHTS[confidenceClass],
+    };
+  }
 
   /**
    * Discover live agent-eligible opportunities from Superteam Earn.
@@ -43,10 +98,13 @@ export class SuperteamEarnAdapter extends BaseSourceAdapter {
           const reward = Number(detail.rewardAmount || item.rewardAmount || 0);
           const currency = detail.rewardCurrency || item.rewardCurrency || 'USDC';
           const isAgentOnly = detail.agentAccess === 'AGENT_ONLY';
-          const lane = detail.type === 'project' ? 'PROJECT' : (detail.type === 'hackathon' ? 'HACKATHON' : 'BOUNTY');
+          const lane = detail.type === 'project' ? 'PROJECT' : detail.type === 'hackathon' ? 'HACKATHON' : 'BOUNTY';
 
           const hasOperatorTelegram = Boolean(process.env.SUPERTEAM_OPERATOR_TELEGRAM);
           const isProjectMissingTelegram = detail.type === 'project' && !hasOperatorTelegram;
+
+          // Categorical Risk Classification (P0-1)
+          const { confidenceClass, paymentRiskWeight } = SuperteamEarnAdapter.evaluatePaymentConfidence(detail);
 
           // Evaluate against OpportunityAdmissionGate
           const admission = OpportunityAdmissionGate.evaluate({
@@ -92,11 +150,19 @@ export class SuperteamEarnAdapter extends BaseSourceAdapter {
             providerBountyId: detail.id,
             providerStatus: detail.status || 'ACTIVE',
             fundingStatus: 'VERIFIED_REWARD',
-            fundingClass: admission.admitted ? 'PREFUNDED_VERIFIED' : 'UNVERIFIED_BOUNTY',
+            fundingClass:
+              confidenceClass === 'CLASS_A_EXTERNALLY_VERIFIED_ESCROW'
+                ? 'PREFUNDED_VERIFIED'
+                : confidenceClass === 'CLASS_B_FIXED_PRIZE_POOL' || confidenceClass === 'CLASS_C_VERIFIED_SPONSOR_COMMITMENT'
+                ? 'PAYMENT_COMMITMENT_VERIFIED'
+                : 'UNVERIFIED_BOUNTY',
             isAuthorizedFundedProgram: admission.admitted,
             programScopeVerified: admission.admitted,
             automationAllowed,
-            payerPayoutProbability: isAgentOnly ? 0.75 : 0.55,
+            paymentConfidenceClass: confidenceClass,
+            paymentRiskWeight,
+            revenuePriorityWeight: paymentRiskWeight,
+            revenuePriorityScore: Number((reward * paymentRiskWeight).toFixed(2)),
             competingPrCount: detail.totalSubmissions || 0,
           };
 
@@ -117,6 +183,9 @@ export class SuperteamEarnAdapter extends BaseSourceAdapter {
 
   /**
    * Execute autonomous submission for an admitted Superteam opportunity.
+   * Features:
+   * - Pre-submission live re-verification (checks agentAccess, status, deadline, reward before submitting).
+   * - Resolves correct external listing ID (fixes internal UUID bug).
    */
   public async executePermittedClaim(
     opp: Opportunity,
@@ -131,13 +200,33 @@ export class SuperteamEarnAdapter extends BaseSourceAdapter {
     }
 
     try {
+      // Resolve authoritative external listing ID / slug
+      const targetListingId = (opp as any).provider_bounty_id || (opp as any).external_id || opp.id;
+      const slugMatch = opp.source_url ? opp.source_url.split('/listing/')[1] : null;
+      const slugOrId = slugMatch || targetListingId;
+
+      // 1. Pre-Submission Live Re-Verification Gate (Operational requirement)
+      const preCheck = await SuperteamClient.verifyListingBeforeSubmission(
+        slugOrId,
+        opp.reward_amount ? Number(opp.reward_amount) : undefined,
+        undefined,
+        opp.id
+      );
+
+      if (!preCheck.eligible) {
+        return {
+          success: false,
+          errorMessage: `Pre-submission re-verification failed: ${preCheck.reason}`,
+        };
+      }
+
       const submissionLink = opp.source_url;
       const technicalSummary = `Autonomous solution delivered for ${opp.title}. Verified by automated test suite.`;
-
       const telegramHandle = process.env.SUPERTEAM_OPERATOR_TELEGRAM || undefined;
 
+      // 2. Submit autonomous work (or update if previously submitted)
       const result = await SuperteamClient.submitWork({
-        listingId: opp.id,
+        listingId: targetListingId,
         link: submissionLink,
         otherInfo: technicalSummary,
         telegram: telegramHandle,

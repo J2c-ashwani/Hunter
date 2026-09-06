@@ -281,6 +281,26 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
             // P0-6: Authoritative reward >= $20 floor
             if (amount < 20) continue;
 
+            // P1-1: Zero competing PRs check
+            const competingPrs = Number(bounty.competing_prs || bounty.pull_requests_count || 0);
+            if (competingPrs > 0) continue;
+
+            // P1-1: Configurable maintainer activity window (default 14 days)
+            const maxIdleDays = Number(process.env.OPIRE_MAX_MAINTAINER_IDLE_DAYS || 14);
+            if (bounty.last_maintainer_activity_at) {
+              const lastActivityMs = Date.parse(bounty.last_maintainer_activity_at);
+              if (!isNaN(lastActivityMs)) {
+                const idleDays = (Date.now() - lastActivityMs) / (1000 * 60 * 60 * 24);
+                if (idleDays > maxIdleDays) continue;
+              }
+            }
+
+            // Exclude bot updates
+            const lastUpdatedBy = (bounty.last_updated_by || '').toLowerCase();
+            if (lastUpdatedBy.includes('[bot]') || lastUpdatedBy.includes('github-actions') || lastUpdatedBy.includes('dependabot')) {
+              // Ignore bot-only freshness
+            }
+
             const repoName = bounty.repository || bounty.project || 'unknown';
             if (HardPolicyEngine.isHoneypotOrFixture(repoName) || HardPolicyEngine.isHoneypotOrFixture(issueUrl)) continue;
 
@@ -319,7 +339,9 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               isAuthorizedFundedProgram: false,
               programScopeVerified: true,
               automationAllowed: true, // Opire bounty = commitment-verified authorization
-              payerPayoutProbability: 0.70, // Founder Directive: Opire reward creator initiates payment after review; empirical P(pay) < 1.0
+              paymentConfidenceClass: 'CLASS_C_VERIFIED_SPONSOR_COMMITMENT',
+              paymentRiskWeight: 0.70,
+              competingPrCount: competingPrs,
             });
           }
         }

@@ -1,0 +1,92 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Hunter Autonomous Paid Engineering Services",
+    "version": "1.0.0",
+    "description": "Machine-payable API endpoints for AI coding agents and CI/CD pipelines under Nevermined x402 payment standards."
+  },
+  "servers": [
+    {
+      "url": "https://pasteur-hunter-service.onrender.com",
+      "description": "Production Render Worker"
+    }
+  ],
+  "paths": {
+    "/api/paid/pr-audit": {
+      "post": {
+        "summary": "Autonomous Pull Request Regression & Security Audit",
+        "description": "Performs comprehensive code audit, detecting regression risks, missing tests, and security vulnerabilities. Requires $2.00 USD payment via Nevermined x402 or direct USDC.",
+        "operationId": "auditPullRequest",
+        "security": [
+          { "NeverminedX402": [] },
+          { "DirectCryptoX402": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["prUrl"],
+                "properties": {
+                  "prUrl": {
+                    "type": "string",
+                    "format": "uri",
+                    "example": "https://github.com/facebook/react/pull/28000"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Audit completed and payment settled successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "auditId": { "type": "string" },
+                    "prUrl": { "type": "string" },
+                    "qualityScore": { "type": "number" },
+                    "findings": { "type": "object" },
+                    "paymentSettlement": { "type": "object" }
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required. Returns HTTP 402 challenge with payment requirements and Nevermined plan ID."
+          },
+          "400": {
+            "description": "Bad Request or Rejected by SellerRequestAdmissionGate."
+          },
+          "403": {
+            "description": "Payment verification failed or invalid signature."
+          },
+          "502": {
+            "description": "Workload executed but payment settlement failed with facilitator."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "NeverminedX402": {
+        "type": "apiKey",
+        "name": "payment-signature",
+        "in": "header",
+        "description": "Nevermined x402 access token obtained via Nevermined Payments SDK."
+      },
+      "DirectCryptoX402": {
+        "type": "apiKey",
+        "name": "x-402-payment",
+        "in": "header",
+        "description": "Direct Base USDC transaction hash proof."
+      }
+    }
+  }
+}

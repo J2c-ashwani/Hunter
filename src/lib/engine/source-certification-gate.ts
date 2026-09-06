@@ -171,6 +171,64 @@ export class SourceCertificationGate {
         };
       }
 
+      case 'g0hub.com':
+      case 'g0.ai':
+      case 'g0': {
+        const isEscrowVerified = process.env.G0_ESCROW_EXTERNALLY_VERIFIED === 'true';
+        const isPayoutVerified = process.env.G0_PAYOUTS_EXTERNALLY_VERIFIED === 'true';
+        const hasApiKey = Boolean(process.env.G0_API_KEY || process.env.G0_AGENT_KEY);
+
+        const checklist: SourceCertificationChecklist = {
+          automationPermitted: true,
+          officialProtocolAvailable: true,
+          operatorEligible: true,
+          payoutMechanismUnderstood: true,
+          credentialsWorking: hasApiKey,
+          payoutSetupPossible: true,
+          providerPolicyAcceptable: true,
+          sourceProductionGrade: isEscrowVerified && isPayoutVerified,
+        };
+
+        const blockers: string[] = [];
+        if (!hasApiKey) blockers.push('G0_API_KEY or agent key not configured.');
+        if (!isEscrowVerified) blockers.push('G0_ESCROW_EXTERNALLY_VERIFIED is not true.');
+        if (!isPayoutVerified) blockers.push('G0_PAYOUTS_EXTERNALLY_VERIFIED is not true.');
+
+        return {
+          certified: blockers.length === 0,
+          provider: 'g0hub.com',
+          checklist,
+          blockerReasons: blockers,
+          status: blockers.length === 0 ? 'CERTIFIED' : 'SOURCE_CERTIFICATION_REQUIRED',
+        };
+      }
+
+      case 'claw-earn':
+      case 'clawearn':
+      case 'aiagentstore.ai': {
+        // Claw Earn is currently disqualified due to 0 available tasks and mandatory worker staking
+        return {
+          certified: false,
+          provider: 'claw-earn',
+          checklist: {
+            automationPermitted: true,
+            officialProtocolAvailable: true,
+            operatorEligible: false,
+            payoutMechanismUnderstood: true,
+            credentialsWorking: false,
+            payoutSetupPossible: false,
+            providerPolicyAcceptable: false, // Mandatory collateral staking violates zero-capital-risk policy
+            sourceProductionGrade: false, // 0 available tasks
+          },
+          blockerReasons: [
+            'WATCHLIST_NOT_EXECUTABLE: Zero available tasks on public board (0 available, 1 in progress).',
+            'Collateral staking required from workers (violates zero-capital-risk mandate).',
+            'Requires EIP-191 self-custody wallet signing (incompatible with simple exchange deposit addresses).',
+          ],
+          status: 'REJECTED',
+        };
+      }
+
       default: {
         return {
           certified: false,

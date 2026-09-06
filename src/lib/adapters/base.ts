@@ -39,7 +39,10 @@ export interface SourceCandidate {
   // Revenue Maximization Fields
   issueAgeMinutes?: number;
   competingPrCount?: number;
-  payerPayoutProbability?: number;
+  paymentConfidenceClass?: string;
+  paymentRiskWeight?: number;
+  revenuePriorityWeight?: number;
+  revenuePriorityScore?: number;
 }
 
 export interface ClaimExecutionResult {

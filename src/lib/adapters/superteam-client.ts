@@ -11,6 +11,7 @@
  */
 
 import { CredentialVault } from '../security/credential-vault';
+import { getDb } from '@/lib/db';
 
 export interface SuperteamAgentRegistrationResponse {
   apiKey: string;
@@ -226,4 +227,138 @@ export class SuperteamClient {
 
     return await res.json();
   }
+
+  /**
+   * Re-fetches listing immediately before submission to prove eligibility & status.
+   * Proves:
+   * 1. agentAccess still allows agents
+   * 2. listing still open/active
+   * 3. deadline has not passed
+   * 4. compensation is unchanged
+   * 5. eligibility requirements & questions unchanged
+   * 6. deliverables contract unchanged
+   * 7. queries Hunter submission history to avoid duplicate submissions / enable updates
+   */
+  public static async verifyListingBeforeSubmission(
+    slugOrId: string,
+    expectedReward?: number,
+    originalSnapshot?: {
+      eligibilityQuestions?: Array<{ question: string; required?: boolean }>;
+      deliverables?: string[];
+    },
+    currentOpportunityId?: string
+  ): Promise<{
+    eligible: boolean;
+    reason?: string;
+    isUpdate?: boolean;
+    existingSubmissionId?: string;
+    listing?: SuperteamListingDetail;
+  }> {
+    try {
+      const detail = await this.getListingDetails(slugOrId);
+
+      // 1. Agent access check
+      if (detail.agentAccess !== 'AGENT_ALLOWED' && detail.agentAccess !== 'AGENT_ONLY') {
+        return {
+          eligible: false,
+          reason: `agentAccess '${detail.agentAccess}' no longer permits autonomous agent submissions.`,
+          listing: detail,
+        };
+      }
+
+      // 2. Listing status check
+      const status = (detail.status || '').toUpperCase();
+      if (status && status !== 'ACTIVE' && status !== 'LIVE' && status !== 'OPEN') {
+        return {
+          eligible: false,
+          reason: `Listing status '${detail.status}' is not open/active.`,
+          listing: detail,
+        };
+      }
+
+      // 3. Deadline check
+      if (detail.deadline) {
+        const deadlineMs = Date.parse(detail.deadline);
+        if (!isNaN(deadlineMs) && Date.now() > deadlineMs) {
+          return {
+            eligible: false,
+            reason: `Listing deadline (${detail.deadline}) has expired.`,
+            listing: detail,
+          };
+        }
+      }
+
+      // 4. Compensation unchanged check
+      if (expectedReward !== undefined && detail.rewardAmount !== undefined) {
+        if (Number(detail.rewardAmount) < expectedReward) {
+          return {
+            eligible: false,
+            reason: `Reward reduced from $${expectedReward} to $${detail.rewardAmount}.`,
+            listing: detail,
+          };
+        }
+      }
+
+      // 5. Eligibility questions check (P0)
+      if (originalSnapshot?.eligibilityQuestions && detail.eligibilityQuestions) {
+        const origQuestions = new Set(originalSnapshot.eligibilityQuestions.map(q => q.question.toLowerCase().trim()));
+        const newRequiredQuestions = detail.eligibilityQuestions.filter(
+          q => q.required && !origQuestions.has(q.question.toLowerCase().trim())
+        );
+        if (newRequiredQuestions.length > 0) {
+          return {
+            eligible: false,
+            reason: `New required eligibility questions added by sponsor: "${newRequiredQuestions[0].question}". Cannot submit without updated answers.`,
+            listing: detail,
+          };
+        }
+      }
+
+      // 6. Deliverables contract check (P0)
+      if (originalSnapshot?.deliverables && detail.deliverables) {
+        const origDeliverables = new Set(originalSnapshot.deliverables.map(d => d.toLowerCase().trim()));
+        const newDeliverables = detail.deliverables.filter(d => !origDeliverables.has(d.toLowerCase().trim()));
+        if (newDeliverables.length > 0) {
+          return {
+            eligible: false,
+            reason: `Deliverables contract changed on listing: "${newDeliverables[0]}" was added.`,
+            listing: detail,
+          };
+        }
+      }
+
+      // 7. Hunter submission history check (P0)
+      let isUpdate = false;
+      let existingSubmissionId: string | undefined;
+      if (currentOpportunityId) {
+        try {
+          const db = getDb();
+          const existingClaim = await db.queryOne(
+            `SELECT id, execution_status, external_reference FROM opportunity_claims 
+             WHERE opportunity_id = ? AND execution_status IN ('SUBMITTED', 'SUCCESS')`,
+            [currentOpportunityId]
+          );
+          if (existingClaim && existingClaim.external_reference) {
+            isUpdate = true;
+            existingSubmissionId = existingClaim.external_reference;
+          }
+        } catch {
+          // DB check non-fatal in decoupled environments
+        }
+      }
+
+      return {
+        eligible: true,
+        isUpdate,
+        existingSubmissionId,
+        listing: detail,
+      };
+    } catch (err: any) {
+      return {
+        eligible: false,
+        reason: `Pre-submission re-verification failed: ${err.message}`,
+      };
+    }
+  }
 }
+

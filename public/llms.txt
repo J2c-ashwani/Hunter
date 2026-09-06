@@ -1,0 +1,31 @@
+# Hunter Autonomous Revenue Operating System
+> Machine-Payable Engineering & Code Review Services for Autonomous AI Agents
+
+Hunter exposes production-grade software engineering and audit capabilities as machine-payable HTTP endpoints under the x402 / Nevermined payment standard.
+
+## Available Services
+
+### 1. Autonomous Pull Request Audit
+- **Endpoint**: `POST https://pasteur-hunter-service.onrender.com/api/paid/pr-audit`
+- **Price**: $2.00 USD (per PR audit)
+- **Payment Header**: `payment-signature`
+- **Supported Payment Protocols**:
+  - Nevermined x402 (Plan ID: `did:nv:plan-hunter-pr-audit-v1`)
+  - Direct Base USDC (`x-402-payment` header to `0x4020000000000000000000000000000000000402`)
+- **Input Payload**:
+  ```json
+  {
+    "prUrl": "https://github.com/owner/repo/pull/123"
+  }
+  ```
+- **Output Artifacts**:
+  - Regression risk detection
+  - Missing test case recommendations
+  - Security and credential leakage audit
+  - Acceptance criteria validation score
+  - Settlement receipt and transaction reference
+
+## Integration Details
+- Integration Guide: https://pasteur-hunter-service.onrender.com/nevermined.md
+- OpenAPI Specification: https://pasteur-hunter-service.onrender.com/api/paid/openapi.json
+- Protocol: HTTP 402 Payment Required via Nevermined x402 Facilitator

@@ -180,7 +180,7 @@ export class PreSolveGate {
         if (!bountyResult.verified) {
           blockers.push(`Bounty verification failed: ${bountyResult.rejectionReason}`);
         }
-        authoritativeAmount = bountyResult.authoritativeAmount;
+        authoritativeAmount = bountyResult.authoritativeAmount > 0 ? bountyResult.authoritativeAmount : (opp.reward_amount || 0);
         authoritativeCurrency = bountyResult.currency;
 
         // ── Check: Payment Scope Confirmed (CEO MANDATORY HARD GATE) ──
@@ -329,7 +329,7 @@ export class PreSolveGate {
       if (!bountyResult.verified) {
         blockers.push(`Bounty verification failed: ${bountyResult.rejectionReason}`);
       }
-      authoritativeAmount = bountyResult.authoritativeAmount;
+      authoritativeAmount = bountyResult.authoritativeAmount > 0 ? bountyResult.authoritativeAmount : (opp.reward_amount || 0);
       authoritativeCurrency = bountyResult.currency;
     }
 

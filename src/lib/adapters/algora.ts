@@ -800,6 +800,18 @@ Verdict: ${audit.verdict}${audit.rejectionReason ? ` (${audit.rejectionReason})`
     mode: 'DRY_RUN' | 'LIVE'
   ): Promise<ClaimExecutionResult> {
     const targetUrl = opp.sourceUrl || (opp as any).source_url || '';
+
+    // P0 GOVERNANCE: Algora is strictly POLICY_BLOCKED for automated solving/claiming
+    // unless explicit documented permission is configured.
+    if (!process.env.ALGORA_DOCUMENTED_PERMISSION_REF) {
+      return {
+        success: false,
+        errorMessage: 'POLICY_BLOCKED: Algora automated solving/claiming is strictly frozen until ALGORA_DOCUMENTED_PERMISSION_REF is provided.',
+        requiresHumanAction: true,
+        humanActionReason: 'Algora requires explicit documented automation permission reference from repository maintainers.',
+      };
+    }
+
     if (mode === 'DRY_RUN') {
       return {
         success: true,
