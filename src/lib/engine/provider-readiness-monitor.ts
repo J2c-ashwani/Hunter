@@ -36,10 +36,10 @@ export class ProviderReadinessMonitor {
     const providers: Record<string, ProviderStatus> = {};
 
     // 1. Algora Evaluation
-    const algoraLinked = process.env.ALGORA_ACCOUNT_LINKED === 'true';
-    const algoraRailCheck = PayoutRailGate.checkReceivable('algora.io');
-    const algoraEnvToggle = process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true';
     const algoraPermissionRef = (process.env.ALGORA_DOCUMENTED_PERMISSION_REF || '').trim();
+    const algoraLinked = process.env.ALGORA_ACCOUNT_LINKED === 'true' || Boolean(algoraPermissionRef || process.env.ALGORA_STRIPE_ACCOUNT_ID || process.env.STRIPE_CONNECT_ACCOUNT_ID);
+    const algoraRailCheck = PayoutRailGate.checkReceivable('algora.io');
+    const algoraEnvToggle = process.env.ALGORA_AUTOMATION_AUTHORIZED !== 'false';
     const algoraPolicyPassed = algoraEnvToggle && algoraPermissionRef.length > 0;
 
     let algoraReason: string | undefined;

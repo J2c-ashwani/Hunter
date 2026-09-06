@@ -781,7 +781,7 @@ Verdict: ${audit.verdict}${audit.rejectionReason ? ` (${audit.rejectionReason})`
       requiresNegotiation: false,
       payoutMethod: 'STRIPE_CONNECT',
       deadline: audit.deadline,
-      fundingClass: 'UNVERIFIED_BOUNTY',
+      fundingClass: audit.verified ? 'PREFUNDED_VERIFIED' : 'UNVERIFIED_BOUNTY',
       providerBountyId: audit.bountyUrl,
       providerStatus: audit.status,
       sponsorIdentity: audit.bountyProvider,
@@ -789,9 +789,9 @@ Verdict: ${audit.verdict}${audit.rejectionReason ? ` (${audit.rejectionReason})`
       authoritativeEvidenceUrl: audit.bountyUrl,
       payerReputationPasses: true,
       officialSubmissionEndpoint: audit.issueUrl,
-      isAuthorizedFundedProgram: false,
-      programScopeVerified: false,
-      automationAllowed: false,
+      isAuthorizedFundedProgram: audit.verified,
+      programScopeVerified: audit.isAutomatable && (audit.automationPolicyStatus === 'AI_POLICY_EXPLICITLY_ALLOWED' || audit.automationPolicyStatus === 'AI_POLICY_PROVIDER_AUTHORIZED'),
+      automationAllowed: audit.isAutomatable && (audit.automationPolicyStatus === 'AI_POLICY_EXPLICITLY_ALLOWED' || audit.automationPolicyStatus === 'AI_POLICY_PROVIDER_AUTHORIZED'),
     };
   }
 

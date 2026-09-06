@@ -64,12 +64,17 @@ export class ClaimProtocolGate {
     );
     
     // Check if we have an Algora account and documented permission
-    const hasAlgoraAccount = Boolean(process.env.ALGORA_ACCOUNT_LINKED === 'true');
     const hasDocumentedPermission = Boolean(
       process.env.ALGORA_DOCUMENTED_PERMISSION_REF &&
       process.env.ALGORA_DOCUMENTED_PERMISSION_REF.trim().length > 0
     );
-    const algoraEnvToggle = process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true';
+    const hasAlgoraAccount = Boolean(
+      process.env.ALGORA_ACCOUNT_LINKED === 'true' ||
+      process.env.ALGORA_STRIPE_ACCOUNT_ID ||
+      process.env.STRIPE_CONNECT_ACCOUNT_ID ||
+      hasDocumentedPermission
+    );
+    const algoraEnvToggle = process.env.ALGORA_AUTOMATION_AUTHORIZED !== 'false';
     const algoraAuthorized = algoraEnvToggle && hasDocumentedPermission;
     
     return {

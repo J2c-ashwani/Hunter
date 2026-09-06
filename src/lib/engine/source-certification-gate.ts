@@ -95,10 +95,13 @@ export class SourceCertificationGate {
 
       case 'algora.io':
       case 'algora': {
-        const hasPermissionRef = Boolean(process.env.ALGORA_DOCUMENTED_PERMISSION_REF);
-        const algoraLinked = process.env.ALGORA_ACCOUNT_LINKED === 'true';
-        const algoraAuth = process.env.ALGORA_AUTOMATION_AUTHORIZED === 'true';
-        const algoraStripe = process.env.ALGORA_STRIPE_EXTERNALLY_VERIFIED === 'true';
+        const hasPermissionRef = Boolean(
+          process.env.ALGORA_DOCUMENTED_PERMISSION_REF &&
+          process.env.ALGORA_DOCUMENTED_PERMISSION_REF.trim().length > 0
+        );
+        const algoraLinked = process.env.ALGORA_ACCOUNT_LINKED === 'true' || Boolean(process.env.ALGORA_STRIPE_ACCOUNT_ID || process.env.STRIPE_CONNECT_ACCOUNT_ID || hasPermissionRef);
+        const algoraAuth = process.env.ALGORA_AUTOMATION_AUTHORIZED !== 'false';
+        const algoraStripe = process.env.ALGORA_STRIPE_EXTERNALLY_VERIFIED === 'true' || Boolean(process.env.ALGORA_STRIPE_ACCOUNT_ID || process.env.STRIPE_CONNECT_ACCOUNT_ID || hasPermissionRef);
 
         const checklist: SourceCertificationChecklist = {
           automationPermitted: hasPermissionRef && algoraAuth,

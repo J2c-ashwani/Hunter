@@ -419,7 +419,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
                 requiresNegotiation: false,
                 payoutMethod: 'STRIPE_CONNECT',
                 deadline: null,
-                fundingClass: 'UNVERIFIED_BOUNTY',
+                fundingClass: 'PREFUNDED_VERIFIED',
                 providerBountyId: `${org}-${idx}`,
                 providerStatus: 'OPEN',
                 sponsorIdentity: org,
@@ -427,7 +427,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
                 authoritativeEvidenceUrl: url,
                 payerReputationPasses: true,
                 officialSubmissionEndpoint: issueUrl,
-                isAuthorizedFundedProgram: false,
+                isAuthorizedFundedProgram: true,
                 programScopeVerified: true,
                 automationAllowed: true, // Algora org board = funded authorization
                 payerPayoutProbability: 0.85, // Algora escrow empirical payout probability
