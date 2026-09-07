@@ -7,6 +7,8 @@
  * channel can be considered.
  */
 
+import { HuntrEngagementPolicyGate } from './huntr-policy-gate';
+
 export interface SourceCertificationChecklist {
   automationPermitted: boolean;
   officialProtocolAvailable: boolean;
@@ -23,7 +25,7 @@ export interface SourceCertificationResult {
   provider: string;
   checklist: SourceCertificationChecklist;
   blockerReasons: string[];
-  status: 'CERTIFIED' | 'POLICY_BLOCKED' | 'SOURCE_CERTIFICATION_REQUIRED' | 'REJECTED';
+  status: 'CERTIFIED' | 'POLICY_BLOCKED' | 'SOURCE_CERTIFICATION_REQUIRED' | 'REJECTED' | 'WATCHLIST_COLLATERAL_STAKING_REQUIRED';
 }
 
 export class SourceCertificationGate {
@@ -229,6 +231,53 @@ export class SourceCertificationGate {
             'Requires EIP-191 self-custody wallet signing (incompatible with simple exchange deposit addresses).',
           ],
           status: 'REJECTED',
+        };
+      }
+
+      case 'agenc.io':
+      case 'agenc': {
+        // AgenC requires 0.01 SOL (10,000,000 lamports) staking deposit + interactive approvals
+        return {
+          certified: false,
+          provider: 'agenc.io',
+          checklist: {
+            automationPermitted: true,
+            officialProtocolAvailable: true,
+            operatorEligible: true,
+            payoutMechanismUnderstood: true,
+            credentialsWorking: false,
+            payoutSetupPossible: false,
+            providerPolicyAcceptable: false, // Mandatory collateral staking violates zero-capital-risk policy
+            sourceProductionGrade: false,
+          },
+          blockerReasons: [
+            'WATCHLIST_COLLATERAL_STAKING_REQUIRED: Worker registration requires 0.01 SOL (10,000,000 lamports) staking deposit.',
+            'Requires human interactive approval in agent-kit (violates Zero Routine Human Work mandate).',
+            'Operator capital at risk violates Hunter zero-capital core governance.',
+          ],
+          status: 'WATCHLIST_COLLATERAL_STAKING_REQUIRED',
+        };
+      }
+
+      case 'huntr.com':
+      case 'huntr': {
+        // Platform is evaluated dynamically per engagement via HuntrEngagementPolicyGate
+        const currentPolicy = HuntrEngagementPolicyGate.evaluateEngagement();
+        return {
+          certified: currentPolicy.automationAllowed,
+          provider: 'huntr.com',
+          checklist: {
+            automationPermitted: currentPolicy.automationAllowed,
+            officialProtocolAvailable: true,
+            operatorEligible: true,
+            payoutMechanismUnderstood: true,
+            credentialsWorking: Boolean(process.env.HUNTR_API_KEY),
+            payoutSetupPossible: true,
+            providerPolicyAcceptable: currentPolicy.automationAllowed,
+            sourceProductionGrade: true,
+          },
+          blockerReasons: currentPolicy.blockerReasons,
+          status: currentPolicy.automationAllowed ? 'CERTIFIED' : 'POLICY_BLOCKED',
         };
       }
 

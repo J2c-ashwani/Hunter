@@ -1,0 +1,150 @@
+/**
+ * Dedicated Skyfire Endpoint: POST /api/paid/pr-audit/skyfire (Wave 2, P0-2, P0-6)
+ * System: Autonomous Revenue Operating System
+ *
+ * Dedicated entrypoint for AI agents paying via Skyfire KYA-Pay tokens.
+ *
+ * Protocol Flow:
+ * 1. Challenge: If 'kyapay-token' header missing -> HTTP 402 with Skyfire requirements.
+ * 2. Verification: SkyfireTokenProcessor.verifyToken() (JWKS ES256, issuer, claims).
+ * 3. Execution: PRAuditService.executeAudit() (Delivered first).
+ * 4. Settlement: SkyfireTokenProcessor.chargeToken() -> SKYFIRE_SETTLEMENT_PENDING.
+ * 5. Delivery: HTTP 200 with Skyfire charge receipt.
+ */
+
+import { NextRequest, NextResponse } from 'next/server';
+import { SkyfireTokenProcessor } from '@/lib/security/skyfire-token-processor';
+import { SkyfireSellerGate } from '@/lib/engine/skyfire-seller-gate';
+import { PRAuditService } from '@/lib/services/pr-audit-service';
+import { getDb } from '@/lib/db';
+import { randomUUID } from 'crypto';
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json().catch(() => ({}));
+    const { prUrl, token: bodyToken } = body;
+    const requiredPriceUsd = 2.0;
+
+    // 1. Inspect Skyfire token: preferred header 'kyapay-token' (or fallback 'skyfire-pay-token' / body)
+    const token = req.headers.get('kyapay-token') || req.headers.get('skyfire-pay-token') || bodyToken;
+
+    if (!token) {
+      return NextResponse.json(
+        {
+          error: 'Payment Required',
+          message: 'Payment of $2.00 USD required via Skyfire KYA-Pay token.',
+          paymentRequirement: {
+            protocol: 'skyfire-kyapay',
+            amount: requiredPriceUsd,
+            currency: 'USD',
+            header: 'kyapay-token',
+            serviceId: process.env.SKYFIRE_SERVICE_ID || 'hunter-pr-audit-v1',
+            jwksUrl: SkyfireTokenProcessor.JWKS_URL,
+            issuer: SkyfireTokenProcessor.EXPECTED_ISSUER,
+          },
+        },
+        {
+          status: 402,
+          headers: {
+            'X-Payment-Required': 'kyapay-token',
+            'X-Price': '2.00 USD',
+          },
+        }
+      );
+    }
+
+    // 2. Verify Skyfire Token claims & signature
+    const verification = await SkyfireTokenProcessor.verifyToken(token, requiredPriceUsd);
+    if (!verification.isValid) {
+      return NextResponse.json(
+        {
+          error: 'PaymentVerificationFailed',
+          details: verification.error || 'Invalid or expired Skyfire token.',
+        },
+        { status: 403 }
+      );
+    }
+
+    // 3. Execute Core PR Audit Workload (Service delivered prior to charge)
+    const execution = await PRAuditService.executeAudit({
+      prUrl,
+      pricePaidUsd: requiredPriceUsd,
+      callerRail: 'SKYFIRE',
+      paymentToken: token,
+      requesterIp: req.headers.get('x-forwarded-for') || undefined,
+    });
+
+    if (!execution.admitted || !execution.result) {
+      return NextResponse.json(
+        {
+          error: 'SellerAdmissionRejected',
+          reasons: execution.blockerReasons,
+          economics: execution.economics,
+        },
+        { status: 400 }
+      );
+    }
+
+    // 4. Charge Token via official Skyfire Charge Token API
+    const charge = await SkyfireTokenProcessor.chargeToken(token, requiredPriceUsd);
+    if (!charge.charged) {
+      return NextResponse.json(
+        {
+          error: 'PaymentChargeFailed',
+          message: 'PR audit completed but token charge was rejected by Skyfire facilitator. Result withheld.',
+          details: charge.error,
+        },
+        { status: 502 }
+      );
+    }
+
+    // 5. Record to Financial Ledger: strictly SKYFIRE_SETTLEMENT_PENDING (P0-6 Accounting Invariant)
+    const isCanary = token.includes('test') || token.includes('sim') || token.includes('canary');
+    const db = getDb();
+    await db.execute(
+      `INSERT INTO financial_ledger (
+         id, transaction_type, gross_amount, currency, net_amount, fee_amount,
+         source_name, external_reference, payout_method, bucket, recorded_at, metadata
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        randomUUID(),
+        'REVENUE_CAPTURE',
+        isCanary ? 0.0 : requiredPriceUsd,
+        'USD',
+        isCanary ? 0.0 : requiredPriceUsd,
+        0.0,
+        'skyfire.xyz',
+        charge.chargeId || `skyfire-${randomUUID()}`,
+        'CRYPTO',
+        isCanary ? 'TEST_PAYMENT' : 'SKYFIRE_SETTLEMENT_PENDING',
+        new Date().toISOString(),
+        JSON.stringify({
+          protocol: 'skyfire-kyapay',
+          rail: 'SKYFIRE',
+          chargeId: charge.chargeId,
+          auditId: execution.result.auditId,
+          settlementWindowHours: charge.estimatedSettlementWindowHours,
+          isCanary,
+        }),
+      ]
+    );
+
+    return NextResponse.json(
+      {
+        ...execution.result,
+        settlementReceipt: {
+          chargeId: charge.chargeId,
+          settlementState: charge.settlementState,
+          estimatedSettlementWindowHours: charge.estimatedSettlementWindowHours,
+          protocol: 'skyfire-kyapay',
+        },
+      },
+      { status: 200 }
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { error: 'InternalExecutionError', message: (err as Error).message },
+      { status: 500 }
+    );
+  }
+}

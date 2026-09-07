@@ -2,90 +2,188 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Hunter Autonomous Paid Engineering Services",
-    "version": "1.0.0",
-    "description": "Machine-payable API endpoints for AI coding agents and CI/CD pipelines under Nevermined x402 payment standards."
+    "version": "2.0.0",
+    "description": "Machine-payable API endpoints for AI coding agents and CI/CD pipelines syndicated across Coinbase x402 v2 on Base, Nevermined on Stripe Express, and Skyfire KYA-Pay."
   },
   "servers": [
     {
       "url": "https://pasteur-hunter-service.onrender.com",
-      "description": "Production Render Worker"
+      "description": "Production Render Node"
     }
   ],
   "paths": {
     "/api/paid/pr-audit": {
       "post": {
-        "summary": "Autonomous Pull Request Regression & Security Audit",
-        "description": "Performs comprehensive code audit, detecting regression risks, missing tests, and security vulnerabilities. Requires $2.00 USD payment via Nevermined x402 or direct USDC.",
-        "operationId": "auditPullRequest",
+        "summary": "Central Service Directory & Transparent Router",
+        "description": "Returns multi-rail payment instructions and routes requests to dedicated payment rail endpoints.",
+        "operationId": "getServiceDirectory",
+        "responses": {
+          "200": {
+            "description": "Directory of available payment rails and endpoints."
+          }
+        }
+      }
+    },
+    "/api/paid/pr-audit/x402": {
+      "post": {
+        "summary": "Autonomous PR Audit via Coinbase x402 v2 on Base",
+        "description": "Audits GitHub pull requests. Settles via Coinbase x402 v2 facilitator on Base Mainnet (eip155:8453, 2000000 atomic units USDC). Compatible with CDP Bazaar and Agentic Market.",
+        "operationId": "auditPullRequestX402",
         "security": [
-          { "NeverminedX402": [] },
-          { "DirectCryptoX402": [] }
+          { "CDPX402v2": [] }
         ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": ["prUrl"],
-                "properties": {
-                  "prUrl": {
-                    "type": "string",
-                    "format": "uri",
-                    "example": "https://github.com/facebook/react/pull/28000"
-                  }
-                }
+                "$ref": "#/components/schemas/PRAuditRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Audit completed and payment settled successfully.",
+            "description": "Audit completed and on-chain payment settled.",
+            "headers": {
+              "PAYMENT-RESPONSE": {
+                "schema": { "type": "string" },
+                "description": "Base64-encoded x402 v2 payment receipt."
+              }
+            },
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "auditId": { "type": "string" },
-                    "prUrl": { "type": "string" },
-                    "qualityScore": { "type": "number" },
-                    "findings": { "type": "object" },
-                    "paymentSettlement": { "type": "object" }
-                  }
-                }
+                "schema": { "$ref": "#/components/schemas/PRAuditResponse" }
               }
             }
           },
           "402": {
-            "description": "Payment Required. Returns HTTP 402 challenge with payment requirements and Nevermined plan ID."
+            "description": "Payment Required. Returns PAYMENT-REQUIRED header with Base USDC challenge.",
+            "headers": {
+              "PAYMENT-REQUIRED": {
+                "schema": { "type": "string" },
+                "description": "Base64-encoded x402 v2 payment required specification."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/paid/pr-audit/nevermined": {
+      "post": {
+        "summary": "Autonomous PR Audit via Nevermined x402",
+        "description": "Audits GitHub pull requests. Settles via Nevermined payments facilitator with fiat payouts via Stripe Express.",
+        "operationId": "auditPullRequestNevermined",
+        "security": [
+          { "NeverminedX402": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PRAuditRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Audit completed and Nevermined payment settled."
           },
-          "400": {
-            "description": "Bad Request or Rejected by SellerRequestAdmissionGate."
+          "402": {
+            "description": "Payment Required. Returns Nevermined plan ID challenge."
+          }
+        }
+      }
+    },
+    "/api/paid/pr-audit/skyfire": {
+      "post": {
+        "summary": "Autonomous PR Audit via Skyfire KYA-Pay",
+        "description": "Audits GitHub pull requests. Verifies ES256 kyapay-token from Skyfire and settles via Charge Token API.",
+        "operationId": "auditPullRequestSkyfire",
+        "security": [
+          { "SkyfireKYAPay": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PRAuditRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Audit completed and Skyfire charge settled."
           },
-          "403": {
-            "description": "Payment verification failed or invalid signature."
-          },
-          "502": {
-            "description": "Workload executed but payment settlement failed with facilitator."
+          "401": {
+            "description": "Invalid or expired Skyfire token."
           }
         }
       }
     }
   },
   "components": {
+    "schemas": {
+      "PRAuditRequest": {
+        "type": "object",
+        "properties": {
+          "repoUrl": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://github.com/facebook/react/pull/28000"
+          },
+          "prNumber": {
+            "type": "integer",
+            "example": 28000
+          },
+          "prUrl": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://github.com/facebook/react/pull/28000"
+          }
+        }
+      },
+      "PRAuditResponse": {
+        "type": "object",
+        "properties": {
+          "success": { "type": "boolean" },
+          "settlement": { "type": "object" },
+          "audit": {
+            "type": "object",
+            "properties": {
+              "status": { "type": "string" },
+              "repo": { "type": "string" },
+              "prNumber": { "type": "integer" },
+              "riskScore": { "type": "number" },
+              "summary": { "type": "string" },
+              "findings": { "type": "array" }
+            }
+          }
+        }
+      }
+    },
     "securitySchemes": {
+      "CDPX402v2": {
+        "type": "apiKey",
+        "name": "PAYMENT-SIGNATURE",
+        "in": "header",
+        "description": "Base64-encoded x402 v2 payment payload for Base Mainnet."
+      },
       "NeverminedX402": {
         "type": "apiKey",
         "name": "payment-signature",
         "in": "header",
-        "description": "Nevermined x402 access token obtained via Nevermined Payments SDK."
+        "description": "Nevermined x402 access token obtained via Payments SDK."
       },
-      "DirectCryptoX402": {
+      "SkyfireKYAPay": {
         "type": "apiKey",
-        "name": "x-402-payment",
+        "name": "kyapay-token",
         "in": "header",
-        "description": "Direct Base USDC transaction hash proof."
+        "description": "ES256-signed JWT token issued by https://app.skyfire.xyz."
       }
     }
   }

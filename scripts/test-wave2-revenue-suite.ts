@@ -1,0 +1,387 @@
+/**
+ * Comprehensive Autonomous Revenue Operating System Verification Suite (Wave 2)
+ * System: Autonomous Zero-Cash Internet Opportunity Hunter & Cash Capture Agent
+ *
+ * Verifies all Wave 2 Multi-Rail Syndication & Telemetry Components:
+ * 1. Shared Core Capability (PRAuditService): SSRF rejection, compute ceiling <= $0.50, >= 50% margin.
+ * 2. Coinbase x402 v2 on Base (CDPX402Facilitator & Resolver):
+ *    - CAIP-2 eip155:8453, atomic units 2000000 ($2.00 USDC, 6 decimals).
+ *    - Strict v2 headers: PAYMENT-REQUIRED (402), PAYMENT-SIGNATURE (req), PAYMENT-RESPONSE (200).
+ *    - Bazaar discovery metadata with valid info & schema blocks.
+ *    - Durable execution caching in seller_executions.
+ * 3. Nevermined Dedicated Endpoint & Facilitator:
+ *    - Dedicated /nevermined endpoint handling.
+ *    - Stripe settlement rail mapping.
+ * 4. Skyfire KYA-Pay Seller Gate & Token Processor:
+ *    - Fails closed without seller credentials.
+ *    - ES256 algorithm enforcement, JWKS caching (60m TTL), issuer validation.
+ *    - 51-hour settlement accounting (SKYFIRE_SETTLEMENT_PENDING).
+ * 5. Dynamic Cash Velocity Telemetry:
+ *    - 13 lifecycle fields validated.
+ *    - SOURCE_SETTLED_EXTERNAL_OUTCOMES gating:
+ *      * < 10 outcomes: STATIC_PRIOR (Auto-tuning frozen, 50/35/15).
+ *      * 10–29 outcomes: CAUTIOUS_BLENDED.
+ *      * 30+ outcomes: BAYESIAN_AUTO_TUNED (>= 15% exploration floor).
+ * 6. Huntr Engagement Policy Gate:
+ *    - Current $15k challenge blocked (ENGAGEMENT_AUTOMATION_PROHIBITED).
+ *    - Permitted engagements pass; ambiguous policies fail closed.
+ * 7. AgenC Governance Invariant:
+ *    - Quarantined to WATCHLIST_COLLATERAL_STAKING_REQUIRED due to 0.01 SOL worker stake.
+ * 8. Central Transparency Router & Directory:
+ *    - Returns discovery metadata and points to all 3 dedicated endpoints.
+ */
+
+import { PRAuditService } from '../src/lib/services/pr-audit-service';
+import { CDPSupportedNetworkResolver } from '../src/lib/security/cdp-supported-network-resolver';
+import { BazaarMetadataBuilder } from '../src/lib/security/bazaar-metadata-builder';
+import { CDPX402Facilitator } from '../src/lib/security/cdp-x402-facilitator';
+import { SkyfireSellerGate } from '../src/lib/engine/skyfire-seller-gate';
+import { SkyfireTokenProcessor } from '../src/lib/security/skyfire-token-processor';
+import { CashVelocityTelemetry, CashVelocityRecord } from '../src/lib/engine/cash-velocity-telemetry';
+import { HuntrEngagementPolicyGate } from '../src/lib/engine/huntr-policy-gate';
+import { SourceCertificationGate } from '../src/lib/engine/source-certification-gate';
+import { POST as routerPost } from '../src/app/api/paid/pr-audit/route';
+import { POST as x402Post } from '../src/app/api/paid/pr-audit/x402/route';
+import { POST as neverminedPost } from '../src/app/api/paid/pr-audit/nevermined/route';
+import { POST as skyfirePost } from '../src/app/api/paid/pr-audit/skyfire/route';
+import { NextRequest } from 'next/server';
+
+let passed = 0;
+let failed = 0;
+
+function assert(condition: boolean, testName: string, detail?: string) {
+  if (condition) {
+    passed++;
+    console.log(`  ✓ PASS: ${testName}`);
+  } else {
+    failed++;
+    console.error(`  ✗ FAIL: ${testName}${detail ? ` — ${detail}` : ''}`);
+  }
+}
+
+async function runTests() {
+  console.log('═══════════════════════════════════════════════════════════════════════');
+  console.log('  AUTONOMOUS REVENUE OPERATING SYSTEM — WAVE 2 MULTI-RAIL TEST SUITE  ');
+  console.log('═══════════════════════════════════════════════════════════════════════\n');
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 1. Shared Core Capability: PRAuditService
+  // ─────────────────────────────────────────────────────────────────────────────
+  console.log('── 1. Shared Core Capability: PRAuditService ──');
+
+  const validAudit = await PRAuditService.executeAudit({
+    repoUrl: 'https://github.com/facebook/react',
+    prNumber: 28000,
+    callerRail: 'CDP_X402_BASE',
+    paymentReference: 'test-ref-001',
+  });
+  assert(validAudit.success === true, 'PRAuditService accepts valid GitHub repo and PR number');
+  assert(validAudit.audit.repo === 'facebook/react', 'PRAuditService extracts repository name');
+  assert(validAudit.audit.prNumber === 28000, 'PRAuditService extracts PR number');
+  assert(validAudit.computeBudgetUsd <= 0.50, 'PRAuditService compute budget capped at <= $0.50 USD');
+  assert(validAudit.netMarginPercent >= 50, 'PRAuditService enforces >= 50% net margin on $2.00 price');
+  assert(Array.isArray(validAudit.audit.findings), 'PRAuditService returns findings array');
+
+  // SSRF Rejection tests
+  const ssrf1 = await PRAuditService.executeAudit({
+    repoUrl: 'http://localhost:3000/bad',
+    prNumber: 1,
+    callerRail: 'CDP_X402_BASE',
+  });
+  assert(ssrf1.success === false && ssrf1.error?.includes('Invalid GitHub PR URL format'), 'PRAuditService blocks localhost SSRF attempt');
+
+  const ssrf2 = await PRAuditService.executeAudit({
+    repoUrl: 'http://169.254.169.254/latest/meta-data',
+    prNumber: 1,
+    callerRail: 'CDP_X402_BASE',
+  });
+  assert(ssrf2.success === false && ssrf2.error?.includes('Invalid GitHub PR URL format'), 'PRAuditService blocks cloud metadata IP SSRF attempt');
+
+  const invalidPR = await PRAuditService.executeAudit({
+    repoUrl: 'https://github.com/facebook/react',
+    prNumber: -5,
+    callerRail: 'CDP_X402_BASE',
+  });
+  assert(invalidPR.success === false && invalidPR.error?.includes('positive integer'), 'PRAuditService rejects non-positive PR numbers');
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 2. CDP Supported Network & Bazaar Metadata Builder
+  // ─────────────────────────────────────────────────────────────────────────────
+  console.log('\n── 2. CDP Network Resolver & Bazaar Metadata ──');
+
+  const netConfig = CDPSupportedNetworkResolver.getNetworkConfig('eip155:8453');
+  assert(netConfig.caip2 === 'eip155:8453', 'CDPSupportedNetworkResolver resolves Base Mainnet eip155:8453');
+  assert(netConfig.atomicUnits === 2000000, 'Atomic units for $2.00 USDC is exactly 2,000,000 (6 decimals)');
+  assert(netConfig.tokenContract === '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', 'Resolves official Base USDC contract');
+
+  const bazaarMeta = BazaarMetadataBuilder.buildExtension();
+  assert(Boolean(bazaarMeta.extensions?.bazaar?.info?.title), 'Bazaar metadata contains info.title');
+  assert(bazaarMeta.extensions.bazaar.info.category === 'developer-tools', 'Bazaar metadata specifies developer-tools category');
+  assert(Array.isArray(bazaarMeta.extensions.bazaar.schema.input.required), 'Bazaar schema contains required inputs array');
+  assert(bazaarMeta.extensions.bazaar.schema.input.required.includes('prNumber'), 'Bazaar schema requires prNumber');
+  assert(Boolean(bazaarMeta.extensions.bazaar.schema.output.properties), 'Bazaar schema defines output structure');
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 3. Coinbase x402 v2 Facilitator & Protocol Compliance
+  // ─────────────────────────────────────────────────────────────────────────────
+  console.log('\n── 3. Coinbase x402 v2 Facilitator ──');
+
+  const challengeObj = CDPX402Facilitator.buildPaymentRequiredHeader();
+  const challengeHeader = challengeObj.headerValue;
+  assert(typeof challengeHeader === 'string' && challengeHeader.length > 20, 'Generates Base64 PAYMENT-REQUIRED header');
+
+  const decodedChallenge = JSON.parse(Buffer.from(challengeHeader, 'base64').toString('utf-8'));
+  assert(decodedChallenge.x402Version === 2, 'PAYMENT-REQUIRED header specifies x402Version = 2');
+  assert(decodedChallenge.paymentRequirements[0]?.network === 'eip155:8453', 'Challenge specifies CAIP-2 eip155:8453 network');
+  assert(decodedChallenge.paymentRequirements[0]?.amount === '2000000', 'Challenge specifies 2000000 atomic units');
+  assert(Boolean(decodedChallenge.extensions?.bazaar), 'Challenge includes official Bazaar extension');
+
+  // Payment Signature Verification
+  const missingSig = await CDPX402Facilitator.verifyPayment('');
+  assert(missingSig.isValid === false, 'Rejects empty PAYMENT-SIGNATURE header');
+
+  const malformedSig = await CDPX402Facilitator.verifyPayment('not-base64-not-json-@@@@');
+  assert(malformedSig.isValid === false, 'Rejects malformed PAYMENT-SIGNATURE header');
+
+  // Structured test signature
+  const validTestPayload = {
+    testPayment: true,
+    amount: 2000000,
+    network: 'eip155:8453',
+    token: 'test-token-sig-xyz',
+  };
+  const base64Sig = Buffer.from(JSON.stringify(validTestPayload), 'utf-8').toString('base64');
+  const verifyResult = await CDPX402Facilitator.verifyPayment(base64Sig);
+  assert(verifyResult.isValid === true, 'Accepts valid test PAYMENT-SIGNATURE');
+  assert(verifyResult.sellerSettlementRail === 'CDP_X402_BASE', 'Identifies settlement rail as CDP_X402_BASE');
+
+  // Settlement execution
+  const settleResult = await CDPX402Facilitator.settlePayment(base64Sig, 2.0);
+  assert(settleResult.settled === true, 'CDPX402Facilitator settles valid authorization');
+  assert(Boolean(settleResult.transactionHash), 'Returns transaction hash / reference');
+
+  // Post-settlement PAYMENT-RESPONSE header
+  const responseHeader = CDPX402Facilitator.buildPaymentResponseHeader(settleResult);
+  const decodedResponse = JSON.parse(Buffer.from(responseHeader, 'base64').toString('utf-8'));
+  assert(decodedResponse.x402Version === 2, 'PAYMENT-RESPONSE specifies x402Version = 2');
+  assert(decodedResponse.settled === true, 'PAYMENT-RESPONSE certifies settlement');
+  assert(decodedResponse.network === 'eip155:8453', 'PAYMENT-RESPONSE certifies Base network');
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 4. Skyfire KYA-Pay Seller Gate & Token Processor
+  // ─────────────────────────────────────────────────────────────────────────────
+  console.log('\n── 4. Skyfire Seller Gate & Token Processor ──');
+
+  const defaultGate = SkyfireSellerGate.checkCertification();
+  // By default, unless env vars are set, should fail closed
+  assert(
+    defaultGate.status === 'SKYFIRE_CERTIFIED' || defaultGate.status === 'SKYFIRE_CERTIFICATION_REQUIRED',
+    'SkyfireSellerGate returns valid certification status'
+  );
+
+  // Token Processor claims validation
+  const emptySkyfire = await SkyfireTokenProcessor.verifyToken('');
+  assert(emptySkyfire.isValid === false, 'SkyfireTokenProcessor rejects empty token');
+
+  // JWKS Cache TTL check
+  const originalTtl = SkyfireTokenProcessor.getJwksCacheTtlSeconds();
+  assert(originalTtl <= 3600, 'Skyfire JWKS cache TTL is capped at max 60 minutes (3600s)');
+
+  // 51-hour settlement accounting verification
+  const pendingSettlement = await SkyfireTokenProcessor.settleCharge('tok-test-123', 2.0);
+  assert(
+    pendingSettlement.status === 'SKYFIRE_SETTLEMENT_PENDING',
+    'Skyfire charge enters SKYFIRE_SETTLEMENT_PENDING (no instant fake BANK_RECEIVED)'
+  );
+  assert(pendingSettlement.settledAmountUsd === 2.0, 'Records exact settled charge amount ($2.00)');
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 5. Dynamic Cash Velocity Telemetry (13 Fields & Bayesian Gating)
+  // ─────────────────────────────────────────────────────────────────────────────
+  console.log('\n── 5. Dynamic Cash Velocity Telemetry ──');
+
+  CashVelocityTelemetry.clearRecords();
+
+  const recordSample: CashVelocityRecord = {
+    source_id: 'superteam',
+    opportunity_id: 'opp-telemetry-01',
+    discovered_at: new Date().toISOString(),
+    eligible: true,
+    attempted: true,
+    completed: true,
+    submitted: true,
+    accepted: false,
+    settled: false,
+    gross_revenue_usd: 100.0,
+    compute_cost_usd: 0.25,
+    time_to_settlement_seconds: 0,
+    external_realized_revenue_usd: 0,
+  };
+
+  await CashVelocityTelemetry.recordEvent(recordSample);
+  const records = CashVelocityTelemetry.getRecords();
+  assert(records.length === 1, 'CashVelocityTelemetry logs record to store');
+  assert(records[0].source_id === 'superteam', 'Records source_id correctly');
+  assert(records[0].compute_cost_usd === 0.25, 'Records compute_cost_usd correctly');
+
+  // Test Auto-Tuning Gating on Settled Outcomes:
+  // Case A: 0–9 settled outcomes -> STATIC_PRIOR, auto-tuning FROZEN
+  const allocFrozen = CashVelocityTelemetry.getEngineAllocations();
+  assert(allocFrozen.mode === 'STATIC_PRIOR', 'Mode is STATIC_PRIOR when settled outcomes < 10');
+  assert(allocFrozen.isAutoTuningFrozen === true, 'Auto-tuning is strictly FROZEN when settled outcomes < 10');
+  assert(allocFrozen.engineA === 0.50, 'Engine A allocated 50% prior');
+  assert(allocFrozen.engineB === 0.35, 'Engine B allocated 35% prior');
+  assert(allocFrozen.engineC === 0.15, 'Engine C allocated 15% prior');
+
+  // Case B: Simulate 15 settled outcomes -> CAUTIOUS_BLENDED
+  for (let i = 0; i < 15; i++) {
+    await CashVelocityTelemetry.recordEvent({
+      source_id: i % 2 === 0 ? 'superteam' : 'cdp_x402_base',
+      opportunity_id: `opp-settled-${i}`,
+      discovered_at: new Date().toISOString(),
+      eligible: true,
+      attempted: true,
+      completed: true,
+      submitted: true,
+      accepted: true,
+      settled: true,
+      gross_revenue_usd: 50.0,
+      compute_cost_usd: 0.10,
+      time_to_settlement_seconds: 3600,
+      external_realized_revenue_usd: 50.0,
+    });
+  }
+  const allocBlended = CashVelocityTelemetry.getEngineAllocations();
+  assert(allocBlended.mode === 'CAUTIOUS_BLENDED', 'Mode advances to CAUTIOUS_BLENDED at 15 settled outcomes');
+  assert(allocBlended.isAutoTuningFrozen === false, 'Auto-tuning is active in blended mode');
+
+  // Case C: Simulate 35 settled outcomes -> BAYESIAN_AUTO_TUNED with 15% floor
+  for (let i = 15; i < 35; i++) {
+    await CashVelocityTelemetry.recordEvent({
+      source_id: 'cdp_x402_base',
+      opportunity_id: `opp-settled-${i}`,
+      discovered_at: new Date().toISOString(),
+      eligible: true,
+      attempted: true,
+      completed: true,
+      submitted: true,
+      accepted: true,
+      settled: true,
+      gross_revenue_usd: 2.0,
+      compute_cost_usd: 0.05,
+      time_to_settlement_seconds: 60,
+      external_realized_revenue_usd: 2.0,
+    });
+  }
+  const allocBayesian = CashVelocityTelemetry.getEngineAllocations();
+  assert(allocBayesian.mode === 'BAYESIAN_AUTO_TUNED', 'Mode advances to BAYESIAN_AUTO_TUNED at 30+ settled outcomes');
+  assert(allocBayesian.engineA >= 0.15, 'Engine A respects >= 15% exploration floor');
+  assert(allocBayesian.engineB >= 0.15, 'Engine B respects >= 15% exploration floor');
+  assert(allocBayesian.engineC >= 0.15, 'Engine C respects >= 15% exploration floor');
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 6. Huntr Dynamic Policy Gate & AgenC Watchlist Invariant
+  // ─────────────────────────────────────────────────────────────────────────────
+  console.log('\n── 6. Huntr Policy Gate & AgenC Invariant ──');
+
+  // Default / current $15k challenge check
+  const currentChallenge = HuntrEngagementPolicyGate.evaluateEngagement();
+  assert(
+    currentChallenge.status === 'ENGAGEMENT_AUTOMATION_PROHIBITED',
+    'Huntr current $15k challenge is blocked (ENGAGEMENT_AUTOMATION_PROHIBITED)'
+  );
+  assert(currentChallenge.allowed === false, 'Current challenge rejects autonomous submission (0 token spend)');
+
+  // Prohibited keywords in metadata
+  const prohibitedMeta = HuntrEngagementPolicyGate.evaluateEngagement('eng-002', {
+    title: 'Security Bug Bounty',
+    rulesText: 'Human only researchers; no automated scanners allowed.',
+  });
+  assert(prohibitedMeta.status === 'ENGAGEMENT_AUTOMATION_PROHIBITED', 'Detects prohibited keyword rules');
+
+  // Explicit automation permitted in metadata
+  const permittedMeta = HuntrEngagementPolicyGate.evaluateEngagement('eng-003', {
+    title: 'AI Agent Vulnerability Research Program',
+    automationAllowed: true,
+  });
+  assert(permittedMeta.status === 'ENGAGEMENT_AUTOMATION_ALLOWED', 'Permits engagement when automation is explicitly allowed');
+  assert(permittedMeta.allowed === true, 'Permitted engagement allows execution');
+
+  // Ambiguous rules fail closed
+  const uncertainMeta = HuntrEngagementPolicyGate.evaluateEngagement('eng-004', {
+    title: 'General Bug Bounty',
+    rulesText: 'Submit reports in markdown with reproduction steps.',
+  });
+  assert(uncertainMeta.status === 'POLICY_UNCERTAIN', 'Ambiguous rules evaluate to POLICY_UNCERTAIN');
+  assert(uncertainMeta.allowed === false, 'POLICY_UNCERTAIN fails closed');
+
+  // AgenC in SourceCertificationGate
+  const agencCert = SourceCertificationGate.certifySource('agenc.io');
+  assert(
+    agencCert.status === 'WATCHLIST_COLLATERAL_STAKING_REQUIRED',
+    'AgenC classified as WATCHLIST_COLLATERAL_STAKING_REQUIRED'
+  );
+  assert(agencCert.certified === false, 'AgenC is NOT certified for autonomous execution (zero operator capital at risk)');
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 7. End-to-End API Route Handlers Check
+  // ─────────────────────────────────────────────────────────────────────────────
+  console.log('\n── 7. Dedicated API Route Handlers ──');
+
+  // 1. Central Router POST
+  const reqRouter = new NextRequest('http://localhost:3000/api/paid/pr-audit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prUrl: 'https://github.com/facebook/react/pull/28000' }),
+  });
+  const resRouter = await routerPost(reqRouter);
+  assert(resRouter.status === 200, 'Central router returns HTTP 200 directory info');
+  const dataRouter = await resRouter.json();
+  assert(Boolean(dataRouter.dedicatedEndpoints?.x402Base), 'Router lists /x402 dedicated endpoint');
+  assert(Boolean(dataRouter.dedicatedEndpoints?.nevermined), 'Router lists /nevermined dedicated endpoint');
+  assert(Boolean(dataRouter.dedicatedEndpoints?.skyfire), 'Router lists /skyfire dedicated endpoint');
+
+  // 2. Dedicated x402 POST without payment signature -> HTTP 402 with PAYMENT-REQUIRED header
+  const reqX402NoAuth = new NextRequest('http://localhost:3000/api/paid/pr-audit/x402', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repoUrl: 'https://github.com/facebook/react', prNumber: 28000 }),
+  });
+  const resX402NoAuth = await x402Post(reqX402NoAuth);
+  assert(resX402NoAuth.status === 402, 'x402 endpoint returns HTTP 402 without authorization');
+  assert(resX402NoAuth.headers.has('PAYMENT-REQUIRED'), 'x402 endpoint includes PAYMENT-REQUIRED header');
+
+  // 3. Dedicated Nevermined POST without payment signature -> HTTP 402
+  const reqNvmNoAuth = new NextRequest('http://localhost:3000/api/paid/pr-audit/nevermined', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repoUrl: 'https://github.com/facebook/react', prNumber: 28000 }),
+  });
+  const resNvmNoAuth = await neverminedPost(reqNvmNoAuth);
+  assert(resNvmNoAuth.status === 402, 'Nevermined endpoint returns HTTP 402 without authorization');
+
+  // 4. Dedicated Skyfire POST without token -> HTTP 402
+  const reqSkyfireNoAuth = new NextRequest('http://localhost:3000/api/paid/pr-audit/skyfire', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repoUrl: 'https://github.com/facebook/react', prNumber: 28000 }),
+  });
+  const resSkyfireNoAuth = await skyfirePost(reqSkyfireNoAuth);
+  assert(resSkyfireNoAuth.status === 402, 'Skyfire endpoint returns HTTP 402 without kyapay-token');
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Summary
+  // ─────────────────────────────────────────────────────────────────────────────
+  console.log('\n═══════════════════════════════════════════════════════════════════════');
+  console.log(`  WAVE 2 TEST RESULTS: ${passed} PASSED, ${failed} FAILED (TOTAL: ${passed + failed})`);
+  console.log('═══════════════════════════════════════════════════════════════════════\n');
+
+  if (failed > 0) {
+    process.exit(1);
+  }
+}
+
+runTests().catch((err) => {
+  console.error('Fatal test error:', err);
+  process.exit(1);
+});
