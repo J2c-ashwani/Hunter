@@ -39,6 +39,7 @@ import { SkyfireSellerGate } from '../src/lib/engine/skyfire-seller-gate';
 import { SkyfireTokenProcessor } from '../src/lib/security/skyfire-token-processor';
 import { CashVelocityTelemetry, CashVelocityRecord } from '../src/lib/engine/cash-velocity-telemetry';
 import { HuntrEngagementPolicyGate } from '../src/lib/engine/huntr-policy-gate';
+import { BaseOnChainVerifier } from '../src/lib/security/base-onchain-verifier';
 import { SourceCertificationGate } from '../src/lib/engine/source-certification-gate';
 import { POST as routerPost } from '../src/app/api/paid/pr-audit/route';
 import { POST as x402Post } from '../src/app/api/paid/pr-audit/x402/route';
@@ -515,6 +516,56 @@ async function runTests() {
   assert(staleAdmission.admitted === false, 'Stale provider snapshot is rejected');
   assert(staleAdmission.status === 'REJECTED_TERMINAL', 'Stale snapshot gets REJECTED_TERMINAL status');
   assert(staleAdmission.rejectionCode === 'STALE_PROVIDER_SNAPSHOT', 'Stale snapshot gets STALE_PROVIDER_SNAPSHOT rejectionCode');
+
+  // P1-1: Missing Deadline Refinement (Fail closed unless explicitly evergreen)
+  const missingDeadlineNonEvergreen = OpportunityAdmissionGate.evaluate({
+    providerDomain: 'superteam.fun',
+    externalId: 'test-no-deadline',
+    title: 'Valid Bounty Missing Deadline',
+    description: 'Bounty with missing deadline without evergreen flag',
+    rewardAmount: 100,
+    rewardCurrency: 'USDC',
+    lane: 'BOUNTY',
+    isActive: true,
+    supportsEvergreen: false,
+  });
+  assert(missingDeadlineNonEvergreen.admitted === false, 'Missing deadline on standard bounty fails closed');
+  assert(missingDeadlineNonEvergreen.status === 'REJECTED_TERMINAL', 'Missing deadline results in REJECTED_TERMINAL');
+  assert(missingDeadlineNonEvergreen.blockerReasons.some(r => r.includes('MISSING_DEADLINE')), 'Identifies MISSING_DEADLINE blocker');
+
+  const evergreenAdmission = OpportunityAdmissionGate.evaluate({
+    providerDomain: 'superteam.fun',
+    externalId: 'test-evergreen',
+    title: 'Valid Evergreen Bounty',
+    description: 'Bounty contract explicitly declared evergreen',
+    rewardAmount: 100,
+    rewardCurrency: 'USDC',
+    lane: 'BOUNTY',
+    isActive: true,
+    supportsEvergreen: true, // Explicit evergreen flag
+  });
+  assert(!evergreenAdmission.blockerReasons.some(r => r.includes('MISSING_DEADLINE')), 'Evergreen listing is not blocked by missing deadline');
+
+  // P1-2: Skyfire Durable Cache Key Hash Normalization
+  const norm1 = SkyfireTokenProcessor.normalizeTargetResource('https://github.com/facebook/react/pull/1234');
+  const norm2 = SkyfireTokenProcessor.normalizeTargetResource('https://github.com/facebook/react/pull/1234?utm_source=test#discussion');
+  const norm3 = SkyfireTokenProcessor.normalizeTargetResource('https://github.com/facebook/react/pull/1234/');
+  assert(norm1.requestHash === norm2.requestHash, 'URL query params and fragments normalize to identical request hash');
+  assert(norm1.requestHash === norm3.requestHash, 'Trailing slashes normalize to identical request hash');
+  assert(norm1.normalizedUrl === 'https://github.com/facebook/react/pull/1234', 'Normalized URL cleanly stripped');
+
+  // P0-1: BaseOnChainVerifier Zero-Trust Checks
+  assert(BaseOnChainVerifier.BASE_CHAIN_ID === 8453, 'BaseOnChainVerifier pins Base mainnet chainId 8453');
+  assert(BaseOnChainVerifier.BASE_NATIVE_USDC.toLowerCase() === '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'Pins official native Base USDC contract');
+  assert(BaseOnChainVerifier.ERC20_TRANSFER_TOPIC === '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', 'Pins canonical ERC-20 Transfer topic');
+
+  const syntheticCheck = await BaseOnChainVerifier.verifyTransaction({
+    txHash: '0xcdp162156b6bac18d107ac6b3cdc13d0ac1a761fddf56eb108a1e03e049307d',
+    expectedPayTo: '0x96B2f9Ce56B1fACbC74917B9F112aC1A6E7841F5',
+  });
+  assert(syntheticCheck.verified === false, 'Synthetic facilitator reference fails on-chain verification');
+  assert(syntheticCheck.receiptStatus === 'INVALID_FORMAT', 'Synthetic hash flagged as INVALID_FORMAT');
+  assert(syntheticCheck.blockerReasons[0].includes('SYNTHETIC_OR_MALFORMED_HASH'), 'Identifies SYNTHETIC_OR_MALFORMED_HASH reason');
 
   // ─────────────────────────────────────────────────────────────────────────────
   // Summary

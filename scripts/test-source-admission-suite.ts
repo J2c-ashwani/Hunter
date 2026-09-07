@@ -8,6 +8,10 @@ import { SourceCertificationGate } from '../src/lib/engine/source-certification-
 import { OpportunityAdmissionGate } from '../src/lib/engine/opportunity-admission-gate';
 import { CredentialVault } from '../src/lib/security/credential-vault';
 
+if (!process.env.CREDENTIAL_VAULT_MASTER_KEY && !process.env.AUTH_SECRET) {
+  process.env.CREDENTIAL_VAULT_MASTER_KEY = 'test-master-key-32-chars-long-abc!';
+}
+
 let passed = 0;
 let failed = 0;
 

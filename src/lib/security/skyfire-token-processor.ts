@@ -508,13 +508,27 @@ export class SkyfireTokenProcessor {
   private static inMemoryUnchargedCache: Map<string, { auditPayload: any; cachedAt: string }> = new Map();
 
   /**
+   * Normalize target resource URL by stripping query parameters, fragment hashes,
+   * trailing slashes, and generating a deterministic SHA-256 request hash (P1 Refinement).
+   */
+  public static normalizeTargetResource(targetResource: string): { normalizedUrl: string; requestHash: string } {
+    let clean = (targetResource || '').trim().toLowerCase();
+    // Strip query parameters and fragment hashes
+    clean = clean.split('?')[0].split('#')[0].replace(/\/+$/, '');
+    const requestHash = createHash('sha256').update(clean).digest('hex').slice(0, 32);
+    return { normalizedUrl: clean, requestHash };
+  }
+
+  /**
    * Retrieve uncharged pre-computed audit payload (avoids re-running AI solver on payment retry).
    * Checks L1 memory cache first, then checks durable DB seller_executions with status = 'COMPUTED_UNCHARGED'.
+   * Keyed by token_jti + normalized_request_hash (P1).
    */
   public static async getCachedUnchargedAudit(tokenJti: string, targetResource: string): Promise<any | null> {
-    const cleanTarget = targetResource.trim().toLowerCase();
-    const cacheKey = `${tokenJti}:${cleanTarget}`;
-    const mem = this.inMemoryUnchargedCache.get(cacheKey);
+    const { normalizedUrl, requestHash } = this.normalizeTargetResource(targetResource);
+    const cacheKey = `${tokenJti}:${requestHash}`;
+    const legacyKey = `${tokenJti}:${normalizedUrl}`;
+    const mem = this.inMemoryUnchargedCache.get(cacheKey) || this.inMemoryUnchargedCache.get(legacyKey);
     if (mem) return mem.auditPayload;
 
     try {
@@ -523,9 +537,9 @@ export class SkyfireTokenProcessor {
       const rows = await db.query(
         `SELECT audit_payload, status 
          FROM seller_executions 
-         WHERE token_hash = ? AND status = 'COMPUTED_UNCHARGED'
+         WHERE token_hash = ? AND (normalized_request_hash = ? OR normalized_request_hash = ?) AND status = 'COMPUTED_UNCHARGED'
          LIMIT 1`,
-        [tokenJti]
+        [tokenJti, requestHash, requestHash.slice(0, 24)]
       );
       if (rows.length > 0) {
         const payload = typeof rows[0].audit_payload === 'string' 
@@ -546,14 +560,15 @@ export class SkyfireTokenProcessor {
   /**
    * Retain pre-computed audit payload without exposing result to buyer when charge fails.
    * Persists to both memory cache and durable DB seller_executions with status = 'COMPUTED_UNCHARGED'.
+   * Keyed by token_jti + normalized_request_hash (P1).
    */
   public static async setCachedUnchargedAudit(
     tokenJti: string, 
     targetResource: string, 
     auditPayload: any
   ): Promise<void> {
-    const cleanTarget = targetResource.trim().toLowerCase();
-    const cacheKey = `${tokenJti}:${cleanTarget}`;
+    const { normalizedUrl, requestHash } = this.normalizeTargetResource(targetResource);
+    const cacheKey = `${tokenJti}:${requestHash}`;
     const nowIso = new Date().toISOString();
     this.inMemoryUnchargedCache.set(cacheKey, {
       auditPayload,
@@ -572,13 +587,14 @@ export class SkyfireTokenProcessor {
          DO UPDATE SET 
            audit_payload = EXCLUDED.audit_payload, 
            target_resource = EXCLUDED.target_resource,
+           normalized_request_hash = EXCLUDED.normalized_request_hash,
            status = 'COMPUTED_UNCHARGED', 
            updated_at = EXCLUDED.updated_at`,
         [
           tokenJti,
-          createHash('sha256').update(cleanTarget).digest('hex').slice(0, 24),
+          requestHash,
           'pr-audit-v1',
-          targetResource.trim(),
+          normalizedUrl,
           'UNCHARGED',
           'SKYFIRE',
           2.0,

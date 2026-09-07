@@ -24,6 +24,7 @@ import { BazaarMetadataBuilder } from '/Users/ashwanikumar/Documents/antigravity
 import { POST as x402Handler } from '/Users/ashwanikumar/Documents/antigravity/resilient-pasteur/src/app/api/paid/pr-audit/x402/route';
 import { NextRequest } from 'next/server';
 import { SafeHttpClient } from '/Users/ashwanikumar/Documents/antigravity/resilient-pasteur/src/lib/engine/http-client';
+import { BaseOnChainVerifier } from '/Users/ashwanikumar/Documents/antigravity/resilient-pasteur/src/lib/security/base-onchain-verifier';
 
 async function runX402Canary() {
   console.log('═══════════════════════════════════════════════════════════════════════');
@@ -153,17 +154,49 @@ async function runX402Canary() {
   console.log(`  ✓ Quality Score             : ${auditResult.qualityScore}`);
   console.log(`  ✓ Payment Response Header   : ${paymentResponseHeader ? 'PRESENT' : 'MISSING'}`);
 
+  let decodedReceipt: any = null;
   if (paymentResponseHeader) {
-    const decodedReceipt = JSON.parse(Buffer.from(paymentResponseHeader, 'base64').toString('utf-8'));
+    decodedReceipt = JSON.parse(Buffer.from(paymentResponseHeader, 'base64').toString('utf-8'));
     console.log(`  ✓ Settlement Transaction Ref: ${decodedReceipt.transactionHash}`);
     console.log(`  ✓ Settlement Network        : ${decodedReceipt.network}`);
+  }
+
+  // ── Step 3b: Independent Base Mainnet On-Chain Verification (P0-1) ─────────
+  console.log('\n[Step 3b] Independent Base Mainnet On-Chain RPC Verification (P0-1)...');
+  const txHashToCheck = process.env.X402_CANARY_TX_HASH || decodedReceipt?.transactionHash || '';
+  console.log(`  • Target Transaction Hash : ${txHashToCheck}`);
+  console.log(`  • Base ChainId Required   : 8453 (Base Mainnet)`);
+  console.log(`  • Expected PayTo Address  : ${payToAddress}`);
+  console.log(`  • Expected USDC Asset     : 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`);
+  console.log(`  • Expected Atomic Amount  : 2000000 units ($2.00 USDC)`);
+
+  const chainCheck = await BaseOnChainVerifier.verifyTransaction({
+    txHash: txHashToCheck,
+    expectedPayTo: payToAddress,
+    expectedAtomicAmount: 2000000,
+  });
+
+  console.log(`  • On-Chain Receipt Status : ${chainCheck.receiptStatus}`);
+  console.log(`  • Block Number Confirmed  : ${chainCheck.blockNumber ?? 'N/A'}`);
+  console.log(`  • Confirmations Count     : ${chainCheck.confirmations ?? 0}`);
+  console.log(`  • USDC Contract Verified  : ${chainCheck.usdcContractVerified ? 'YES' : 'NO'}`);
+  console.log(`  • USDC Transfer Log Found : ${chainCheck.usdcTransferFound ? 'YES' : 'NO'}`);
+  console.log(`  • PayTo Destination Match : ${chainCheck.isCorrectPayTo ? 'YES' : 'NO'}`);
+  console.log(`  • Transferred Amount Match: ${chainCheck.isCorrectAmount ? 'YES' : 'NO'}`);
+
+  if (chainCheck.verified) {
+    console.log('  ✓ ONCHAIN_CANARY_VERIFIED = TRUE (Mined mainnet transaction confirmed with USDC Transfer)');
+  } else {
+    console.log(`  ⚠ ONCHAIN_CANARY_VERIFIED = EXTERNAL_PROOF_REQUIRED`);
+    console.log(`    Notice: ${chainCheck.blockerReasons.join('; ')}`);
+    console.log('    Facilitator protocol challenge & settlement test PASSED, but live on-chain money movement requires broadcast transaction.');
   }
 
   console.log('\n  ► STRICT COMMERCIAL ACCOUNTING:');
   console.log('    * SELF_FUNDED_CANARY  = TRUE');
   console.log('    * REAL_REVENUE        = $0.00 USD (Non-revenue activation)');
   console.log('    * BANK_RECEIVED       = $0.00 USD');
-  console.log('    * ON_CHAIN_USDC_FLOW  = 2.000000 USDC (Base)\n');
+  console.log(`    * ON_CHAIN_USDC_PROOF = ${chainCheck.verified ? 'VERIFIED_ON_CHAIN' : 'FACILITATOR_TEST_ONLY'}\n`);
 
   // ── Step 4: Bazaar & Agentic Market Indexing Discovery Query ──────────────
   console.log('[Step 4] Checking Bazaar & Agentic Market Indexing Status...');

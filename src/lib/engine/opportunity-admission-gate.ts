@@ -38,6 +38,7 @@ export interface OpportunityAdmissionInput {
   expectedDaysToCash?: number;
   providerSnapshotFetchedAt?: string;
   providerSnapshotAgeSeconds?: number;
+  supportsEvergreen?: boolean;
 }
 
 export interface OpportunityAdmissionChecklist {
@@ -104,8 +105,9 @@ export class OpportunityAdmissionGate {
       blockers.push(`Compensation of $${input.rewardAmount} ${input.rewardCurrency} is below lane minimum of $${minComp}.`);
     }
 
-    // 4. Opportunity Active & Not Expired & Fresh Snapshot (P0-1 Strict Expiration Gate)
+    // 4. Opportunity Active & Not Expired & Fresh Snapshot (P0-1 Strict Expiration Gate & P1 Evergreen)
     let isExpired = false;
+    let isMissingDeadline = false;
     let isActive = input.isActive;
     if (input.deadline) {
       const deadlineMs = Date.parse(input.deadline);
@@ -114,8 +116,13 @@ export class OpportunityAdmissionGate {
         isExpired = true;
         blockers.push(`OPPORTUNITY_EXPIRED: Opportunity deadline (${input.deadline}) has passed.`);
       }
+    } else if (!input.supportsEvergreen && input.lane !== 'AGENT_SERVICE') {
+      // P1 Refinement: Missing deadline fails closed unless provider contract explicitly supports evergreen
+      isActive = false;
+      isMissingDeadline = true;
+      blockers.push('MISSING_DEADLINE: Opportunity has no deadline specified and is not an evergreen listing.');
     }
-    if (!isActive && !isExpired) {
+    if (!isActive && !isExpired && !isMissingDeadline) {
       blockers.push('Opportunity is inactive, closed, or expired.');
     }
 
@@ -189,10 +196,10 @@ export class OpportunityAdmissionGate {
     }
 
     const admitted = blockers.length === 0;
-    const status: OpportunityAdmissionResult['status'] = isExpired || isSnapshotStale 
+    const status: OpportunityAdmissionResult['status'] = isExpired || isSnapshotStale || isMissingDeadline
       ? 'REJECTED_TERMINAL' 
       : (admitted ? 'ADMITTED' : 'REJECTED_TRANSIENT');
-    const rejectionCode: OpportunityAdmissionResult['rejectionCode'] = isExpired 
+    const rejectionCode: OpportunityAdmissionResult['rejectionCode'] = isExpired || isMissingDeadline
       ? 'OPPORTUNITY_EXPIRED' 
       : (isSnapshotStale ? 'STALE_PROVIDER_SNAPSHOT' : undefined);
 

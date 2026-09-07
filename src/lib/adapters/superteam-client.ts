@@ -159,9 +159,17 @@ export class SuperteamClient {
     type?: 'bounty' | 'project' | 'hackathon';
   }): Promise<SuperteamListingItem[]> {
     const token = this.getAuthToken();
+    let formattedDeadline = params?.deadline;
+    if (formattedDeadline) {
+      const parsed = new Date(formattedDeadline);
+      if (!isNaN(parsed.getTime())) {
+        formattedDeadline = parsed.toISOString();
+      }
+    }
+
     const query = new URLSearchParams({
       take: String(params?.take ?? 20),
-      ...(params?.deadline ? { deadline: params.deadline } : {}),
+      ...(formattedDeadline ? { deadline: formattedDeadline } : {}),
       ...(params?.type ? { type: params.type } : {}),
     });
 
