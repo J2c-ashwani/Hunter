@@ -230,10 +230,14 @@ export class CashVelocityTelemetry {
       }
     }
 
-    const totalNetRevenue = netRevenueA + netRevenueB + netRevenueC;
-    const empiricalA = totalNetRevenue > 0 ? netRevenueA / totalNetRevenue : this.STATIC_PRIORS.engineA;
-    const empiricalB = totalNetRevenue > 0 ? netRevenueB / totalNetRevenue : this.STATIC_PRIORS.engineB;
-    const empiricalC = totalNetRevenue > 0 ? netRevenueC / totalNetRevenue : this.STATIC_PRIORS.engineC;
+    const adjNetA = Math.max(0, netRevenueA);
+    const adjNetB = Math.max(0, netRevenueB);
+    const adjNetC = Math.max(0, netRevenueC);
+    const totalAdjusted = adjNetA + adjNetB + adjNetC;
+
+    const empiricalA = totalAdjusted > 0 ? adjNetA / totalAdjusted : this.STATIC_PRIORS.engineA;
+    const empiricalB = totalAdjusted > 0 ? adjNetB / totalAdjusted : this.STATIC_PRIORS.engineB;
+    const empiricalC = totalAdjusted > 0 ? adjNetC / totalAdjusted : this.STATIC_PRIORS.engineC;
 
     // Condition 2: 10–29 settled outcomes -> Cautious blended scoring
     if (settledCount < 30) {
@@ -289,10 +293,22 @@ export class CashVelocityTelemetry {
   ): { a: number; b: number; c: number } {
     const totalFloor = floor * 3;
     const discretionary = Math.max(0, 1.0 - totalFloor);
-    const sum = shareA + shareB + shareC;
-    const normA = sum > 0 ? shareA / sum : 1 / 3;
-    const normB = sum > 0 ? shareB / sum : 1 / 3;
-    const normC = sum > 0 ? shareC / sum : 1 / 3;
+    const adjA = Math.max(0, shareA);
+    const adjB = Math.max(0, shareB);
+    const adjC = Math.max(0, shareC);
+    const sum = adjA + adjB + adjC;
+
+    if (sum === 0) {
+      return {
+        a: this.STATIC_PRIORS.engineA,
+        b: this.STATIC_PRIORS.engineB,
+        c: this.STATIC_PRIORS.engineC,
+      };
+    }
+
+    const normA = adjA / sum;
+    const normB = adjB / sum;
+    const normC = adjC / sum;
 
     return {
       a: Number((floor + discretionary * normA).toFixed(4)),

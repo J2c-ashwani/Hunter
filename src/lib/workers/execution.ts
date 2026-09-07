@@ -13,6 +13,7 @@ import { CompetitionAdapter } from '../adapters/competition';
 import { MicroTaskAdapter } from '../adapters/microtask';
 import { AlgoraFundedIssueAdapter } from '../adapters/algora';
 import { MultiPlatformBountyAdapter } from '../adapters/multi-platform';
+import { SuperteamEarnAdapter } from '../adapters/superteam';
 import { FundedWorkExecutor } from '../executor/funded-work-executor';
 import { EmergencyStopManager } from '../engine/emergency';
 import { LedgerEngine } from '../engine/ledger';
@@ -33,6 +34,7 @@ export class ExecutionWorker {
   constructor() {
     const algoraAdapter = new AlgoraFundedIssueAdapter();
     const multiPlatformAdapter = new MultiPlatformBountyAdapter();
+    const superteamAdapter = new SuperteamEarnAdapter();
     this.adapters.set('SETTLEMENT_UNCLAIMED', new SettlementAdapter());
     this.adapters.set('BOUNTY_SECURITY', algoraAdapter);
     this.adapters.set('REBATE_PROMOTION', new RebateAdapter());
@@ -42,6 +44,8 @@ export class ExecutionWorker {
     this.adapters.set('github.com', multiPlatformAdapter);
     this.adapters.set('polar.sh', multiPlatformAdapter);
     this.adapters.set('opire.dev', multiPlatformAdapter);
+    this.adapters.set('superteam.fun', superteamAdapter);
+    this.adapters.set('superteam', superteamAdapter);
   }
 
   /**
@@ -185,7 +189,9 @@ export class ExecutionWorker {
           automationStatus: opp.automation_status,
           status: opp.status,
           externalSubmissionEndpoint: opp.official_submission_endpoint || opp.source_url,
-        } as Opportunity,
+          provider_bounty_id: opp.provider_bounty_id,
+          external_id: opp.provider_bounty_id,
+        } as any,
         mode
       );
 

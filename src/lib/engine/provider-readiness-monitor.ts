@@ -10,6 +10,7 @@
  */
 
 import { PayoutRailGate } from './payout-rail-gate';
+import { SourceCertificationGate } from './source-certification-gate';
 
 export interface ProviderStatus {
   name: string;
@@ -116,6 +117,19 @@ export class ProviderReadinessMonitor {
       railReady: cryptoRailCheck.receivable,
       automationPermitted: true,
       reason: gitcoinReason,
+    };
+
+    // 4. Superteam Evaluation
+    const superteamCert = SourceCertificationGate.certifySource('superteam.fun');
+    const superteamRail = PayoutRailGate.checkReceivable('superteam.fun');
+    providers['SUPERTEAM'] = {
+      name: 'Superteam Earn',
+      status: superteamCert.certified && superteamRail.receivable ? 'READY' : 'BLOCKED',
+      payoutRail: 'ESCROW_CLAIM',
+      accountLinked: superteamCert.checklist.credentialsWorking,
+      railReady: superteamRail.receivable,
+      automationPermitted: superteamCert.checklist.automationPermitted,
+      reason: superteamCert.blockerReasons[0] || superteamRail.blockerReason,
     };
 
     const totalExecutableProviders = Object.values(providers).filter(p => p.status === 'READY').length;

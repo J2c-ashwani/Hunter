@@ -80,6 +80,12 @@ export class SuperteamClient {
     if (existingApiKey && existingAgentId) {
       const isValid = await this.validateCredentials(existingApiKey);
       if (isValid) {
+        process.env.SUPERTEAM_API_KEY = existingApiKey;
+        process.env.SUPERTEAM_AGENT_ID = existingAgentId;
+        if (existingUsername) process.env.SUPERTEAM_USERNAME = existingUsername;
+        const claimCode = CredentialVault.getSecret('SUPERTEAM_CLAIM_CODE');
+        if (claimCode) process.env.SUPERTEAM_CLAIM_CODE = claimCode;
+
         const fingerprint = CredentialVault.maskSecret(existingApiKey);
         return {
           agentId: existingAgentId,

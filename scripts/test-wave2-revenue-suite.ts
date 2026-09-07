@@ -44,6 +44,8 @@ import { POST as routerPost } from '../src/app/api/paid/pr-audit/route';
 import { POST as x402Post } from '../src/app/api/paid/pr-audit/x402/route';
 import { POST as neverminedPost } from '../src/app/api/paid/pr-audit/nevermined/route';
 import { POST as skyfirePost } from '../src/app/api/paid/pr-audit/skyfire/route';
+import { ProviderReadinessMonitor } from '../src/lib/engine/provider-readiness-monitor';
+import { ExecutionWorker } from '../src/lib/workers/execution';
 import { NextRequest } from 'next/server';
 
 let passed = 0;
@@ -448,6 +450,37 @@ async function runTests() {
   assert(resSkyfireExhausted.status === 402, 'Skyfire endpoint rejects exhausted token with HTTP 402 before compute');
   const exhaustedData = await resSkyfireExhausted.json();
   assert(exhaustedData.error === 'TokenIntrospectionFailed', 'Returns TokenIntrospectionFailed error code');
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 8. Superteam Operational Link & Zero/Negative Telemetry Guards (P0 & P1)
+  // ─────────────────────────────────────────────────────────────────────────────
+  console.log('\n── 8. Superteam Operational Link & Zero/Negative Telemetry Guards ──');
+
+  // Superteam registered in ProviderReadinessMonitor
+  const providerDashboard = ProviderReadinessMonitor.checkAll();
+  assert(providerDashboard.providers['SUPERTEAM'] !== undefined, 'Superteam is registered in ProviderReadinessMonitor');
+  assert(providerDashboard.providers['SUPERTEAM'].payoutRail === 'ESCROW_CLAIM', 'Superteam payout rail is ESCROW_CLAIM');
+
+  // ExecutionWorker has Superteam adapter registered
+  const worker = new ExecutionWorker();
+  assert((worker as any).adapters.has('superteam.fun'), 'ExecutionWorker registers superteam.fun adapter');
+  assert((worker as any).adapters.has('superteam'), 'ExecutionWorker registers superteam adapter alias');
+
+  // Telemetry zero/negative value guard
+  // When net revenues are all 0 or negative, allocateWithFloor falls back to approved static priors
+  const staticFallback = (CashVelocityTelemetry as any).allocateWithFloor(-10, -5, -2);
+  assert(staticFallback.a === 0.50, 'Telemetry falls back to Engine A static prior (50%) on non-positive revenues');
+  assert(staticFallback.b === 0.35, 'Telemetry falls back to Engine B static prior (35%) on non-positive revenues');
+  assert(staticFallback.c === 0.15, 'Telemetry falls back to Engine C static prior (15%) on non-positive revenues');
+
+  // Skyfire uncharged cache retains audit payload on charge failure without compute reruns
+  const testJti = 'test-charge-fail-jti';
+  const testPr = 'https://github.com/facebook/react/pull/99999';
+  const mockPayload = { summary: 'Security PR audit completed', score: 95 };
+  await SkyfireTokenProcessor.setCachedUnchargedAudit(testJti, testPr, mockPayload);
+  const retrievedUncharged = await SkyfireTokenProcessor.getCachedUnchargedAudit(testJti, testPr);
+  assert(retrievedUncharged !== null, 'SkyfireTokenProcessor retrieves cached uncharged audit');
+  assert(retrievedUncharged.score === 95, 'Uncharged audit preserves findings without rerunning AI solver');
 
   // ─────────────────────────────────────────────────────────────────────────────
   // Summary

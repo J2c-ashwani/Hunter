@@ -8,6 +8,7 @@
  */
 
 import { HuntrEngagementPolicyGate } from './huntr-policy-gate';
+import { CredentialVault } from '../security/credential-vault';
 
 export interface SourceCertificationChecklist {
   automationPermitted: boolean;
@@ -38,7 +39,7 @@ export class SourceCertificationGate {
     switch (domain) {
       case 'superteam.fun':
       case 'superteam': {
-        const apiKeySet = Boolean(process.env.SUPERTEAM_API_KEY);
+        const apiKeySet = Boolean(process.env.SUPERTEAM_API_KEY || CredentialVault.getSecret('SUPERTEAM_API_KEY'));
         const checklist: SourceCertificationChecklist = {
           automationPermitted: true, // Official agent API documented in skill.md
           officialProtocolAvailable: true, // POST /api/agents, GET /api/agents/listings/live

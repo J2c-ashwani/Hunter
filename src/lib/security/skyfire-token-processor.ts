@@ -461,10 +461,34 @@ export class SkyfireTokenProcessor {
     }
   }
 
+  // Uncharged execution cache (withholds results on charge failures, avoids re-running Gemini on financial retry)
+  private static inMemoryUnchargedCache: Map<string, { auditPayload: any; cachedAt: string }> = new Map();
+
+  /**
+   * Retrieve uncharged pre-computed audit payload (avoids re-running AI solver on payment retry).
+   */
+  public static async getCachedUnchargedAudit(tokenJti: string, targetResource: string): Promise<any | null> {
+    const cacheKey = `${tokenJti}:${targetResource.trim().toLowerCase()}`;
+    const mem = this.inMemoryUnchargedCache.get(cacheKey);
+    return mem ? mem.auditPayload : null;
+  }
+
+  /**
+   * Retain pre-computed audit payload without exposing result to buyer when charge fails.
+   */
+  public static async setCachedUnchargedAudit(tokenJti: string, targetResource: string, auditPayload: any): Promise<void> {
+    const cacheKey = `${tokenJti}:${targetResource.trim().toLowerCase()}`;
+    this.inMemoryUnchargedCache.set(cacheKey, {
+      auditPayload,
+      cachedAt: new Date().toISOString(),
+    });
+  }
+
   /**
    * Clear in-memory execution cache (used for test isolation).
    */
   public static clearCache(): void {
     this.inMemoryExecutionCache.clear();
+    this.inMemoryUnchargedCache.clear();
   }
 }
