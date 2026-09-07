@@ -273,9 +273,9 @@ export class CDPX402Facilitator {
       const rows = await db.query(
         `SELECT token_hash, settlement_reference, audit_payload, status, created_at 
          FROM seller_executions 
-         WHERE token_hash = ? AND target_resource = ? AND status = 'SETTLED'
+         WHERE token_hash = ? AND status = 'SETTLED'
          LIMIT 1`,
-        [tokenHash, targetResource]
+        [tokenHash]
       );
       if (rows.length > 0) {
         return {
@@ -300,26 +300,34 @@ export class CDPX402Facilitator {
     auditPayload: any,
     priceUsd: number
   ): Promise<void> {
+    const nowIso = new Date().toISOString();
     try {
       const db = getDb();
       await db.execute(
         `INSERT INTO seller_executions (
-           id, token_hash, normalized_request_hash, service_id, target_resource, 
-           settlement_reference, settlement_rail, price_usd, audit_payload, status, created_at
+           token_hash, normalized_request_hash, service_id, target_resource, 
+           settlement_reference, settlement_rail, price_usd, audit_payload, status, created_at, updated_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (token_hash, target_resource) DO NOTHING`,
+         ON CONFLICT (token_hash) 
+         DO UPDATE SET 
+           settlement_reference = EXCLUDED.settlement_reference,
+           target_resource = EXCLUDED.target_resource,
+           audit_payload = EXCLUDED.audit_payload,
+           price_usd = EXCLUDED.price_usd,
+           status = 'SETTLED',
+           updated_at = EXCLUDED.updated_at`,
         [
-          randomUUID(),
           tokenHash,
-          createHash('sha256').update(targetResource).digest('hex'),
+          createHash('sha256').update(targetResource.trim().toLowerCase()).digest('hex').slice(0, 24),
           'pr-audit-v1',
-          targetResource,
+          targetResource.trim(),
           settlementRef,
           'CDP_X402_BASE',
           priceUsd,
           JSON.stringify(auditPayload),
           'SETTLED',
-          new Date().toISOString(),
+          nowIso,
+          nowIso,
         ]
       );
     } catch (err) {

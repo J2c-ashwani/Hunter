@@ -73,7 +73,7 @@ export class CDPSupportedNetworkResolver {
     requirement?: PaymentRequirementV2;
     error?: string;
   } {
-    const payTo = customPayToAddress || process.env.BASE_USDC_PAYOUT_ADDRESS || '0x4020000000000000000000000000000000000402';
+    const payTo = customPayToAddress || process.env.BASE_USDC_PAYOUT_ADDRESS || '0x96B2f9Ce56B1fACbC74917B9F112aC1A6E7841F5';
 
     if (!this.isValidEvmAddress(payTo)) {
       return {

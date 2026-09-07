@@ -124,11 +124,13 @@ export class SuperteamEarnAdapter extends BaseSourceAdapter {
             deliverables: detail.deliverables,
             telegramRequired: detail.type === 'project',
             operatorTelegramConfigured: hasOperatorTelegram,
+            providerSnapshotFetchedAt: new Date().toISOString(),
+            providerSnapshotAgeSeconds: 0,
           });
 
-          // If project is missing telegram, flag with permitted dependency without crashing
+          // If project is missing telegram or terminal rejection, flag appropriately
           let automationAllowed = admission.admitted;
-          if (isProjectMissingTelegram) {
+          if (isProjectMissingTelegram || admission.status === 'REJECTED_TERMINAL') {
             automationAllowed = false;
           }
 
@@ -145,10 +147,12 @@ export class SuperteamEarnAdapter extends BaseSourceAdapter {
             requiresCash: false,
             requiresPurchase: false,
             requiresNegotiation: false,
-            payoutMethod: 'ESCROW_CLAIM',
+            payoutMethod: confidenceClass === 'CLASS_A_EXTERNALLY_VERIFIED_ESCROW'
+              ? 'EXTERNALLY_VERIFIED_ESCROW'
+              : (confidenceClass === 'CLASS_B_FIXED_PRIZE_POOL' ? 'FIXED_PRIZE_POOL' : 'LISTING_SPECIFIC'),
             deadline: detail.deadline,
             providerBountyId: detail.id,
-            providerStatus: detail.status || 'ACTIVE',
+            providerStatus: admission.status === 'REJECTED_TERMINAL' ? 'REJECTED_TERMINAL' : (detail.status || 'ACTIVE'),
             fundingStatus: 'VERIFIED_REWARD',
             fundingClass:
               confidenceClass === 'CLASS_A_EXTERNALLY_VERIFIED_ESCROW'

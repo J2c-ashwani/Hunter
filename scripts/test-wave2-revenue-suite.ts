@@ -45,6 +45,7 @@ import { POST as x402Post } from '../src/app/api/paid/pr-audit/x402/route';
 import { POST as neverminedPost } from '../src/app/api/paid/pr-audit/nevermined/route';
 import { POST as skyfirePost } from '../src/app/api/paid/pr-audit/skyfire/route';
 import { ProviderReadinessMonitor } from '../src/lib/engine/provider-readiness-monitor';
+import { OpportunityAdmissionGate } from '../src/lib/engine/opportunity-admission-gate';
 import { ExecutionWorker } from '../src/lib/workers/execution';
 import { NextRequest } from 'next/server';
 
@@ -459,7 +460,7 @@ async function runTests() {
   // Superteam registered in ProviderReadinessMonitor
   const providerDashboard = ProviderReadinessMonitor.checkAll();
   assert(providerDashboard.providers['SUPERTEAM'] !== undefined, 'Superteam is registered in ProviderReadinessMonitor');
-  assert(providerDashboard.providers['SUPERTEAM'].payoutRail === 'ESCROW_CLAIM', 'Superteam payout rail is ESCROW_CLAIM');
+  assert(providerDashboard.providers['SUPERTEAM'].payoutRail === 'LISTING_SPECIFIC', 'Superteam payout rail is LISTING_SPECIFIC');
 
   // ExecutionWorker has Superteam adapter registered
   const worker = new ExecutionWorker();
@@ -481,6 +482,39 @@ async function runTests() {
   const retrievedUncharged = await SkyfireTokenProcessor.getCachedUnchargedAudit(testJti, testPr);
   assert(retrievedUncharged !== null, 'SkyfireTokenProcessor retrieves cached uncharged audit');
   assert(retrievedUncharged.score === 95, 'Uncharged audit preserves findings without rerunning AI solver');
+
+  // Strict 3-Stage Expiration Gate (P0-1)
+  const expiredAdmission = OpportunityAdmissionGate.evaluate({
+    providerDomain: 'superteam.fun',
+    externalId: 'fd499139-21a9-443d-a0fc-cb418f646f0d',
+    title: 'Develop a narrative detection and idea generation tool',
+    description: 'Expired test candidate',
+    rewardAmount: 3500,
+    rewardCurrency: 'USDC',
+    lane: 'BOUNTY',
+    isActive: true,
+    deadline: '2026-02-15T18:29:59.000Z', // Past deadline
+  });
+  assert(expiredAdmission.admitted === false, 'Expired Superteam listing is strictly rejected');
+  assert(expiredAdmission.status === 'REJECTED_TERMINAL', 'Expired listing gets REJECTED_TERMINAL status');
+  assert(expiredAdmission.rejectionCode === 'OPPORTUNITY_EXPIRED', 'Expired listing gets OPPORTUNITY_EXPIRED rejectionCode');
+
+  // Stale Snapshot Gate (P0-1)
+  const staleAdmission = OpportunityAdmissionGate.evaluate({
+    providerDomain: 'superteam.fun',
+    externalId: 'valid-id-123',
+    title: 'Valid Bounty',
+    description: 'Fresh candidate with stale snapshot',
+    rewardAmount: 100,
+    rewardCurrency: 'USDC',
+    lane: 'BOUNTY',
+    isActive: true,
+    deadline: new Date(Date.now() + 86400000).toISOString(),
+    providerSnapshotAgeSeconds: 7300, // Exceeds 7200s (2h) limit
+  });
+  assert(staleAdmission.admitted === false, 'Stale provider snapshot is rejected');
+  assert(staleAdmission.status === 'REJECTED_TERMINAL', 'Stale snapshot gets REJECTED_TERMINAL status');
+  assert(staleAdmission.rejectionCode === 'STALE_PROVIDER_SNAPSHOT', 'Stale snapshot gets STALE_PROVIDER_SNAPSHOT rejectionCode');
 
   // ─────────────────────────────────────────────────────────────────────────────
   // Summary

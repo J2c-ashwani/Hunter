@@ -381,6 +381,33 @@ export class SkyfireTokenProcessor {
     };
   }
 
+  private static tableInitialized = false;
+
+  private static async ensureTable(): Promise<void> {
+    if (this.tableInitialized) return;
+    try {
+      const db = getDb();
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS seller_executions (
+          token_hash VARCHAR(64) PRIMARY KEY,
+          normalized_request_hash VARCHAR(64) NOT NULL,
+          service_id VARCHAR(64) NOT NULL,
+          target_resource VARCHAR(255) NOT NULL,
+          settlement_reference VARCHAR(255) NOT NULL,
+          settlement_rail VARCHAR(32) NOT NULL,
+          price_usd NUMERIC(10, 2) NOT NULL,
+          audit_payload TEXT NOT NULL,
+          status VARCHAR(32) NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      `);
+      this.tableInitialized = true;
+    } catch {
+      this.tableInitialized = true;
+    }
+  }
+
   // In-memory execution cache for low-latency retrieval & testing
   private static inMemoryExecutionCache: Map<string, { auditPayload: any; settlementReference: string; cachedAt: string }> = new Map();
 
@@ -391,25 +418,30 @@ export class SkyfireTokenProcessor {
     tokenJti: string,
     targetResource: string
   ): Promise<any | null> {
-    const cacheKey = `${tokenJti}:${targetResource.trim().toLowerCase()}`;
+    const cleanTarget = targetResource.trim().toLowerCase();
+    const cacheKey = `${tokenJti}:${cleanTarget}`;
     const mem = this.inMemoryExecutionCache.get(cacheKey);
     if (mem) return mem;
 
     try {
+      await this.ensureTable();
       const db = getDb();
       const rows = await db.query(
         `SELECT token_hash, settlement_reference, audit_payload, status, created_at 
          FROM seller_executions 
-         WHERE token_hash = ? AND target_resource = ? AND status = 'SETTLED'
+         WHERE token_hash = ? AND status = 'SETTLED'
          LIMIT 1`,
-        [tokenJti, targetResource]
+        [tokenJti]
       );
       if (rows.length > 0) {
-        return {
-          auditPayload: typeof rows[0].audit_payload === 'string' ? JSON.parse(rows[0].audit_payload) : rows[0].audit_payload,
+        const payload = typeof rows[0].audit_payload === 'string' ? JSON.parse(rows[0].audit_payload) : rows[0].audit_payload;
+        const result = {
+          auditPayload: payload,
           settlementReference: rows[0].settlement_reference,
           cachedAt: rows[0].created_at,
         };
+        this.inMemoryExecutionCache.set(cacheKey, result);
+        return result;
       }
     } catch {
       // Fall through
@@ -427,37 +459,48 @@ export class SkyfireTokenProcessor {
     auditPayload: any,
     priceUsd: number
   ): Promise<void> {
-    const cacheKey = `${tokenJti}:${targetResource.trim().toLowerCase()}`;
+    const cleanTarget = targetResource.trim().toLowerCase();
+    const cacheKey = `${tokenJti}:${cleanTarget}`;
+    const nowIso = new Date().toISOString();
     this.inMemoryExecutionCache.set(cacheKey, {
       auditPayload,
       settlementReference: settlementRef,
-      cachedAt: new Date().toISOString(),
+      cachedAt: nowIso,
     });
+    this.inMemoryUnchargedCache.delete(cacheKey);
 
     try {
+      await this.ensureTable();
       const db = getDb();
       await db.execute(
         `INSERT INTO seller_executions (
-           id, token_hash, normalized_request_hash, service_id, target_resource, 
-           settlement_reference, settlement_rail, price_usd, audit_payload, status, created_at
+           token_hash, normalized_request_hash, service_id, target_resource, 
+           settlement_reference, settlement_rail, price_usd, audit_payload, status, created_at, updated_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (token_hash, target_resource) DO NOTHING`,
+         ON CONFLICT (token_hash) 
+         DO UPDATE SET 
+           settlement_reference = EXCLUDED.settlement_reference,
+           target_resource = EXCLUDED.target_resource,
+           audit_payload = EXCLUDED.audit_payload,
+           price_usd = EXCLUDED.price_usd,
+           status = 'SETTLED',
+           updated_at = EXCLUDED.updated_at`,
         [
-          randomUUID(),
           tokenJti,
-          createHash('sha256').update(targetResource).digest('hex'),
+          createHash('sha256').update(cleanTarget).digest('hex').slice(0, 24),
           'pr-audit-v1',
-          targetResource,
+          targetResource.trim(),
           settlementRef,
           'SKYFIRE',
           priceUsd,
           JSON.stringify(auditPayload),
           'SETTLED',
-          new Date().toISOString(),
+          nowIso,
+          nowIso,
         ]
       );
-    } catch {
-      // Fall through
+    } catch (err) {
+      console.warn('[SkyfireTokenProcessor] Settled cache DB persist notice:', (err as Error).message);
     }
   }
 
@@ -466,22 +509,88 @@ export class SkyfireTokenProcessor {
 
   /**
    * Retrieve uncharged pre-computed audit payload (avoids re-running AI solver on payment retry).
+   * Checks L1 memory cache first, then checks durable DB seller_executions with status = 'COMPUTED_UNCHARGED'.
    */
   public static async getCachedUnchargedAudit(tokenJti: string, targetResource: string): Promise<any | null> {
-    const cacheKey = `${tokenJti}:${targetResource.trim().toLowerCase()}`;
+    const cleanTarget = targetResource.trim().toLowerCase();
+    const cacheKey = `${tokenJti}:${cleanTarget}`;
     const mem = this.inMemoryUnchargedCache.get(cacheKey);
-    return mem ? mem.auditPayload : null;
+    if (mem) return mem.auditPayload;
+
+    try {
+      await this.ensureTable();
+      const db = getDb();
+      const rows = await db.query(
+        `SELECT audit_payload, status 
+         FROM seller_executions 
+         WHERE token_hash = ? AND status = 'COMPUTED_UNCHARGED'
+         LIMIT 1`,
+        [tokenJti]
+      );
+      if (rows.length > 0) {
+        const payload = typeof rows[0].audit_payload === 'string' 
+          ? JSON.parse(rows[0].audit_payload) 
+          : rows[0].audit_payload;
+        this.inMemoryUnchargedCache.set(cacheKey, {
+          auditPayload: payload,
+          cachedAt: new Date().toISOString(),
+        });
+        return payload;
+      }
+    } catch {
+      // Fall through if DB query fails
+    }
+    return null;
   }
 
   /**
    * Retain pre-computed audit payload without exposing result to buyer when charge fails.
+   * Persists to both memory cache and durable DB seller_executions with status = 'COMPUTED_UNCHARGED'.
    */
-  public static async setCachedUnchargedAudit(tokenJti: string, targetResource: string, auditPayload: any): Promise<void> {
-    const cacheKey = `${tokenJti}:${targetResource.trim().toLowerCase()}`;
+  public static async setCachedUnchargedAudit(
+    tokenJti: string, 
+    targetResource: string, 
+    auditPayload: any
+  ): Promise<void> {
+    const cleanTarget = targetResource.trim().toLowerCase();
+    const cacheKey = `${tokenJti}:${cleanTarget}`;
+    const nowIso = new Date().toISOString();
     this.inMemoryUnchargedCache.set(cacheKey, {
       auditPayload,
-      cachedAt: new Date().toISOString(),
+      cachedAt: nowIso,
     });
+
+    try {
+      await this.ensureTable();
+      const db = getDb();
+      await db.execute(
+        `INSERT INTO seller_executions (
+           token_hash, normalized_request_hash, service_id, target_resource, 
+           settlement_reference, settlement_rail, price_usd, audit_payload, status, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (token_hash) 
+         DO UPDATE SET 
+           audit_payload = EXCLUDED.audit_payload, 
+           target_resource = EXCLUDED.target_resource,
+           status = 'COMPUTED_UNCHARGED', 
+           updated_at = EXCLUDED.updated_at`,
+        [
+          tokenJti,
+          createHash('sha256').update(cleanTarget).digest('hex').slice(0, 24),
+          'pr-audit-v1',
+          targetResource.trim(),
+          'UNCHARGED',
+          'SKYFIRE',
+          2.0,
+          JSON.stringify(auditPayload),
+          'COMPUTED_UNCHARGED',
+          nowIso,
+          nowIso,
+        ]
+      );
+    } catch (err) {
+      console.warn('[SkyfireTokenProcessor] Uncharged cache DB persist notice:', (err as Error).message);
+    }
   }
 
   /**

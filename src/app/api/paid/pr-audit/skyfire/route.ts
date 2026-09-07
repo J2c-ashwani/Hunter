@@ -22,7 +22,8 @@ import { randomUUID } from 'crypto';
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { prUrl, token: bodyToken } = body;
+    const { token: bodyToken } = body;
+    const targetPrUrl = body.prUrl || (body.repoUrl && typeof body.prNumber === 'number' ? `${body.repoUrl.replace(/\/+$/, '')}/pull/${body.prNumber}` : undefined);
     const requiredPriceUsd = 2.0;
 
     // 1. Inspect Skyfire token: preferred header 'kyapay-token' (or fallback 'skyfire-pay-token' / body)
@@ -81,7 +82,7 @@ export async function POST(req: NextRequest) {
 
     // 2c. Check Durable Idempotency Cache (token_jti + normalized prUrl)
     const tokenJti = introspection.jti || SkyfireTokenProcessor.hashToken(token);
-    const cachedExecution = await SkyfireTokenProcessor.getCachedExecution(tokenJti, prUrl || '');
+    const cachedExecution = await SkyfireTokenProcessor.getCachedExecution(tokenJti, targetPrUrl || '');
     if (cachedExecution) {
       return NextResponse.json(
         {
@@ -99,12 +100,14 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. Obtain PR Audit Workload (Reuse uncharged cache if buyer is retrying payment, or compute fresh)
-    let auditResult = await SkyfireTokenProcessor.getCachedUnchargedAudit(tokenJti, prUrl || '');
+    let auditResult = await SkyfireTokenProcessor.getCachedUnchargedAudit(tokenJti, targetPrUrl || '');
     let computeCost = 0.0;
 
     if (!auditResult) {
       const execution = await PRAuditService.executeAudit({
-        prUrl,
+        prUrl: targetPrUrl,
+        repoUrl: body.repoUrl,
+        prNumber: body.prNumber,
         pricePaidUsd: requiredPriceUsd,
         callerRail: 'SKYFIRE',
         paymentToken: token,
@@ -130,7 +133,7 @@ export async function POST(req: NextRequest) {
     const charge = await SkyfireTokenProcessor.chargeToken(token, requiredPriceUsd);
     if (!charge.charged) {
       // Retain cached uncharged audit internally so buyer can retry payment without rerunning Gemini
-      await SkyfireTokenProcessor.setCachedUnchargedAudit(tokenJti, prUrl || '', auditResult);
+      await SkyfireTokenProcessor.setCachedUnchargedAudit(tokenJti, targetPrUrl || '', auditResult);
 
       return NextResponse.json(
         {
@@ -145,7 +148,7 @@ export async function POST(req: NextRequest) {
     // Persist settled execution to durable idempotency cache
     await SkyfireTokenProcessor.setCachedExecution(
       tokenJti,
-      prUrl || '',
+      targetPrUrl || '',
       charge.chargeId || `skyfire-${randomUUID().slice(0, 8)}`,
       auditResult,
       requiredPriceUsd
@@ -156,26 +159,30 @@ export async function POST(req: NextRequest) {
     const db = getDb();
     await db.execute(
       `INSERT INTO financial_ledger (
-         id, transaction_type, gross_amount, currency, net_amount, fee_amount,
-         source_name, external_reference, payout_method, bucket, recorded_at, metadata
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         id, timestamp, bucket, gross_amount, fees, net_amount, currency,
+         exchange_rate_to_usd, net_usd_equivalent, payout_method, purpose_code,
+         external_reference, payout_transaction_id, notes
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         randomUUID(),
-        'REVENUE_CAPTURE',
-        isCanary ? 0.0 : requiredPriceUsd,
-        'USD',
+        new Date().toISOString(),
+        isCanary ? 'TEST_PAYMENT' : 'SKYFIRE_SETTLEMENT_PENDING',
         isCanary ? 0.0 : requiredPriceUsd,
         0.0,
-        'skyfire.xyz',
-        charge.chargeId || `skyfire-${randomUUID()}`,
+        isCanary ? 0.0 : requiredPriceUsd,
+        'USD',
+        1.0,
+        isCanary ? 0.0 : requiredPriceUsd,
         'CRYPTO',
-        isCanary ? 'TEST_PAYMENT' : 'SKYFIRE_SETTLEMENT_PENDING',
-        new Date().toISOString(),
+        'P0802',
+        charge.chargeId || `skyfire-${randomUUID()}`,
+        charge.chargeId || null,
         JSON.stringify({
           protocol: 'skyfire-kyapay',
           rail: 'SKYFIRE',
           chargeId: charge.chargeId,
-          auditId: execution.result.auditId,
+          auditId: auditResult.auditId,
+          targetRepo: `${auditResult.target.owner}/${auditResult.target.repo}`,
           settlementWindowHours: charge.estimatedSettlementWindowHours,
           isCanary,
         }),
@@ -184,7 +191,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(
       {
-        ...execution.result,
+        ...auditResult,
         settlementReceipt: {
           chargeId: charge.chargeId,
           settlementState: charge.settlementState,

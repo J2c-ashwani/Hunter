@@ -24,7 +24,7 @@ export class PayoutRailGate {
   private static PROVIDER_ACTUAL_RAILS: Record<string, string> = {
     'algora.io': 'STRIPE_CONNECT',
     'opire.dev': 'STRIPE_CONNECT',
-    'superteam.fun': 'ESCROW_CLAIM',
+    'superteam.fun': 'LISTING_SPECIFIC',
     'gitcoin.co': 'CRYPTO',
     'roxonn.com': 'CRYPTO',
     // 'github.com' is NOT a payment provider — it's a code host
@@ -49,8 +49,9 @@ export class PayoutRailGate {
     switch (actualRail) {
       case 'STRIPE_CONNECT':
         return this.checkStripeConnect(sourceDomain);
+      case 'LISTING_SPECIFIC':
       case 'ESCROW_CLAIM':
-        return this.checkEscrowClaim(sourceDomain);
+        return this.checkListingSpecificPayout(sourceDomain);
       case 'CRYPTO':
         return this.checkCrypto(sourceDomain);
       case 'PAYPAL':
@@ -60,23 +61,24 @@ export class PayoutRailGate {
     }
   }
 
-  private static checkEscrowClaim(provider: string): PayoutRailCheckResult {
-    // P0-3: Do not assume universal payout rail. Escrow is verified dynamically per listing.
+  private static checkListingSpecificPayout(provider: string): PayoutRailCheckResult {
+    // P0-2: Superteam payment structure is LISTING_SPECIFIC (not a monolithic escrow rail).
+    // Separates SUPERTEAM_ACCOUNT_AUTH, SUPERTEAM_AGENT_CLAIM_WORKFLOW, SUPERTEAM_OPERATOR_PAYOUT_READINESS from LISTING_PAYMENT_STRUCTURE.
     const isSuperteam = provider.includes('superteam');
     if (!isSuperteam) {
       return {
         receivable: false,
-        configuredRail: 'UNKNOWN_ESCROW',
+        configuredRail: 'UNKNOWN',
         accountLinked: false,
         onboardingComplete: false,
         countryAccepted: false,
-        blockerReason: `Uncertified escrow claim provider '${provider}'.`,
+        blockerReason: `Uncertified listing-specific payout provider '${provider}'.`,
       };
     }
 
     return {
       receivable: true,
-      configuredRail: 'LISTING_DEFINED',
+      configuredRail: 'LISTING_SPECIFIC',
       accountLinked: true,
       onboardingComplete: true,
       countryAccepted: true,

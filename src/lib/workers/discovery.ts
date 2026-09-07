@@ -283,7 +283,24 @@ export class DiscoveryWorker {
           const hasRealReward = candidate.claimedRewardAmount > 0;
           const isNotScam = verification.legitimacyScore > 20;
 
-          if (hasRealReward && isNotScam && candidate.claimedRewardAmount >= 25) {
+          // P0-1 Stage 1 Expiration & Freshness Gate: Fail closed on passed deadlines
+          let isExpired = false;
+          if (candidate.deadline) {
+            const deadlineMs = Date.parse(candidate.deadline);
+            if (isNaN(deadlineMs) || Date.now() > deadlineMs) {
+              isExpired = true;
+            }
+          }
+          if (candidate.providerStatus && ['EXPIRED', 'CLOSED', 'COMPLETED', 'REJECTED_TERMINAL'].includes(candidate.providerStatus.toUpperCase())) {
+            isExpired = true;
+          }
+
+          let statusReason = verification.reason;
+          if (isExpired) {
+            status = 'REJECTED_TERMINAL';
+            automationStatus = 'RESEARCH_ONLY';
+            statusReason = 'OPPORTUNITY_EXPIRED';
+          } else if (hasRealReward && isNotScam && candidate.claimedRewardAmount >= 25) {
             try {
               const authResult = await AuthoritativeBountyVerifier.verify(
                 candidate.sourceUrl,
@@ -353,12 +370,21 @@ export class DiscoveryWorker {
               money_per_minute = EXCLUDED.money_per_minute,
               priority_score = EXCLUDED.priority_score,
               priority_tier = EXCLUDED.priority_tier,
-              automation_status = CASE WHEN EXCLUDED.automation_status = 'AUTOMATION_ALLOWED' THEN 'AUTOMATION_ALLOWED' ELSE opportunities.automation_status END,
+              automation_status = CASE
+                WHEN EXCLUDED.status = 'REJECTED_TERMINAL' THEN 'RESEARCH_ONLY'
+                WHEN EXCLUDED.automation_status = 'AUTOMATION_ALLOWED' THEN 'AUTOMATION_ALLOWED'
+                ELSE opportunities.automation_status
+              END,
               status = CASE
+                WHEN EXCLUDED.status = 'REJECTED_TERMINAL' THEN 'REJECTED_TERMINAL'
                 WHEN opportunities.status IN ('EXECUTION_SUBMITTED', 'EXECUTION_FAILED', 'SETTLED', 'HUMAN_REQUIRED', 'EXPIRED', 'SCAM_SUSPECTED') THEN opportunities.status
                 WHEN EXCLUDED.status = 'READY' THEN 'READY'
                 WHEN opportunities.status = 'READY' THEN 'READY'
                 ELSE EXCLUDED.status END,
+              status_reason = CASE
+                WHEN EXCLUDED.status = 'REJECTED_TERMINAL' THEN EXCLUDED.status_reason
+                ELSE opportunities.status_reason
+              END,
               last_verified_at = EXCLUDED.last_verified_at,
               updated_at = EXCLUDED.updated_at
           `, [
@@ -373,7 +399,7 @@ export class DiscoveryWorker {
             candidate.deadline || null, urgency,
             score.legitimacyScore, score.eligibilityScore, score.payoutCertainty, score.riskScore,
             score.expectedNetValue, score.moneyPerMinute, score.priorityScore, score.priorityTier,
-            status, verification.reason, humanActionReason, humanActionInstructions,
+            status, statusReason, humanActionReason, humanActionInstructions,
             now, now, candidate.deadline || null, now, now
           ]);
 

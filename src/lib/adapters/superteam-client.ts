@@ -80,12 +80,6 @@ export class SuperteamClient {
     if (existingApiKey && existingAgentId) {
       const isValid = await this.validateCredentials(existingApiKey);
       if (isValid) {
-        process.env.SUPERTEAM_API_KEY = existingApiKey;
-        process.env.SUPERTEAM_AGENT_ID = existingAgentId;
-        if (existingUsername) process.env.SUPERTEAM_USERNAME = existingUsername;
-        const claimCode = CredentialVault.getSecret('SUPERTEAM_CLAIM_CODE');
-        if (claimCode) process.env.SUPERTEAM_CLAIM_CODE = claimCode;
-
         const fingerprint = CredentialVault.maskSecret(existingApiKey);
         return {
           agentId: existingAgentId,
@@ -115,17 +109,11 @@ export class SuperteamClient {
 
     const data = await res.json() as SuperteamAgentRegistrationResponse;
 
-    // 3. Store credentials securely in the encrypted vault (P0-1: zero plaintext in logs/DB)
+    // 3. Store credentials securely in the encrypted vault (P0-1: zero plaintext in logs/DB, P1: no process.env leak)
     CredentialVault.storeSecret('SUPERTEAM_API_KEY', data.apiKey);
     CredentialVault.storeSecret('SUPERTEAM_CLAIM_CODE', data.claimCode);
     CredentialVault.storeSecret('SUPERTEAM_AGENT_ID', data.agentId);
     CredentialVault.storeSecret('SUPERTEAM_USERNAME', data.username);
-
-    // Keep process.env updated in memory
-    process.env.SUPERTEAM_API_KEY = data.apiKey;
-    process.env.SUPERTEAM_CLAIM_CODE = data.claimCode;
-    process.env.SUPERTEAM_AGENT_ID = data.agentId;
-    process.env.SUPERTEAM_USERNAME = data.username;
 
     const fingerprint = CredentialVault.maskSecret(data.apiKey);
     console.log(`[SuperteamClient] Agent registered successfully. AgentId: ${data.agentId}, Username: ${data.username}, Fingerprint: ${fingerprint}`);
@@ -282,13 +270,13 @@ export class SuperteamClient {
         };
       }
 
-      // 3. Deadline check
+      // 3. Deadline check (Stage 3 Pre-Submit Verification)
       if (detail.deadline) {
         const deadlineMs = Date.parse(detail.deadline);
-        if (!isNaN(deadlineMs) && Date.now() > deadlineMs) {
+        if (isNaN(deadlineMs) || Date.now() > deadlineMs) {
           return {
             eligible: false,
-            reason: `Listing deadline (${detail.deadline}) has expired.`,
+            reason: `OPPORTUNITY_EXPIRED: Listing deadline (${detail.deadline}) has passed or is invalid.`,
             listing: detail,
           };
         }

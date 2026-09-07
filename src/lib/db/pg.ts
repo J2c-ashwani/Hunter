@@ -242,6 +242,22 @@ export async function initPgSchema(): Promise<void> {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS seller_executions (
+        token_hash VARCHAR(64) PRIMARY KEY,
+        normalized_request_hash VARCHAR(64) NOT NULL,
+        service_id VARCHAR(64) NOT NULL,
+        target_resource VARCHAR(255) NOT NULL,
+        settlement_reference VARCHAR(255) NOT NULL,
+        settlement_rail VARCHAR(32) NOT NULL,
+        price_usd NUMERIC(10, 2) NOT NULL,
+        audit_payload TEXT NOT NULL,
+        status VARCHAR(32) NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_seller_exec_target ON seller_executions(target_resource);
+      CREATE INDEX IF NOT EXISTS idx_seller_exec_status ON seller_executions(status);
+
       CREATE TABLE IF NOT EXISTS system_settings (
         id VARCHAR(32) PRIMARY KEY,
         dry_run_mode BOOLEAN NOT NULL DEFAULT FALSE,

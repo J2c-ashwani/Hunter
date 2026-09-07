@@ -125,7 +125,7 @@ export class ProviderReadinessMonitor {
     providers['SUPERTEAM'] = {
       name: 'Superteam Earn',
       status: superteamCert.certified && superteamRail.receivable ? 'READY' : 'BLOCKED',
-      payoutRail: 'ESCROW_CLAIM',
+      payoutRail: 'LISTING_SPECIFIC',
       accountLinked: superteamCert.checklist.credentialsWorking,
       railReady: superteamRail.receivable,
       automationPermitted: superteamCert.checklist.automationPermitted,

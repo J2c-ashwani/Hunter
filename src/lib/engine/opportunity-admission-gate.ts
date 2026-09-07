@@ -36,6 +36,8 @@ export interface OpportunityAdmissionInput {
   operatorTelegramConfigured?: boolean;
   expectedWorkHours?: number;
   expectedDaysToCash?: number;
+  providerSnapshotFetchedAt?: string;
+  providerSnapshotAgeSeconds?: number;
 }
 
 export interface OpportunityAdmissionChecklist {
@@ -53,6 +55,9 @@ export interface OpportunityAdmissionChecklist {
 
 export interface OpportunityAdmissionResult {
   admitted: boolean;
+  status: 'ADMITTED' | 'REJECTED_TERMINAL' | 'REJECTED_TRANSIENT';
+  rejectionCode?: 'OPPORTUNITY_EXPIRED' | 'STALE_PROVIDER_SNAPSHOT' | 'COMPENSATION_BELOW_MINIMUM' | 'EXCESSIVE_COMPETITION' | 'CAPABILITY_INFEASIBLE' | 'POLICY_BLOCKED';
+  isExpired?: boolean;
   checklist: OpportunityAdmissionChecklist;
   sourceCertification: SourceCertificationResult;
   capabilityResult: DeliverableCapabilityResult;
@@ -99,17 +104,32 @@ export class OpportunityAdmissionGate {
       blockers.push(`Compensation of $${input.rewardAmount} ${input.rewardCurrency} is below lane minimum of $${minComp}.`);
     }
 
-    // 4. Opportunity Active & Not Expired
+    // 4. Opportunity Active & Not Expired & Fresh Snapshot (P0-1 Strict Expiration Gate)
+    let isExpired = false;
     let isActive = input.isActive;
     if (input.deadline) {
       const deadlineMs = Date.parse(input.deadline);
-      if (!isNaN(deadlineMs) && Date.now() > deadlineMs) {
+      if (isNaN(deadlineMs) || Date.now() > deadlineMs) {
         isActive = false;
-        blockers.push(`Opportunity deadline (${input.deadline}) has expired.`);
+        isExpired = true;
+        blockers.push(`OPPORTUNITY_EXPIRED: Opportunity deadline (${input.deadline}) has passed.`);
       }
     }
-    if (!isActive) {
+    if (!isActive && !isExpired) {
       blockers.push('Opportunity is inactive, closed, or expired.');
+    }
+
+    // Provider Snapshot Freshness Guard (Max 2 hours / 7200s)
+    let isSnapshotStale = false;
+    if (input.providerSnapshotAgeSeconds !== undefined && input.providerSnapshotAgeSeconds > 7200) {
+      isSnapshotStale = true;
+      blockers.push(`STALE_PROVIDER_SNAPSHOT: Snapshot age (${input.providerSnapshotAgeSeconds}s) exceeds 7200s limit.`);
+    } else if (input.providerSnapshotFetchedAt) {
+      const fetchedMs = Date.parse(input.providerSnapshotFetchedAt);
+      if (isNaN(fetchedMs) || (Date.now() - fetchedMs) > 7200 * 1000) {
+        isSnapshotStale = true;
+        blockers.push(`STALE_PROVIDER_SNAPSHOT: Snapshot fetched at ${input.providerSnapshotFetchedAt} is older than 2 hours.`);
+      }
     }
 
     // 5. Capability Filter (Routine Human Work Prohibited)
@@ -169,13 +189,19 @@ export class OpportunityAdmissionGate {
     }
 
     const admitted = blockers.length === 0;
+    const status: OpportunityAdmissionResult['status'] = isExpired || isSnapshotStale 
+      ? 'REJECTED_TERMINAL' 
+      : (admitted ? 'ADMITTED' : 'REJECTED_TRANSIENT');
+    const rejectionCode: OpportunityAdmissionResult['rejectionCode'] = isExpired 
+      ? 'OPPORTUNITY_EXPIRED' 
+      : (isSnapshotStale ? 'STALE_PROVIDER_SNAPSHOT' : undefined);
 
     const checklist: OpportunityAdmissionChecklist = {
       sourceCertified: sourceCert.certified,
       authoritativeOpportunityId: hasValidId,
       authoritativeCompensation: hasComp,
       exactScopeConfirmed: true,
-      opportunityActive: isActive,
+      opportunityActive: isActive && !isExpired && !isSnapshotStale,
       hunterEligible: true,
       routineHumanWorkNone: capabilityResult.feasible,
       permittedHumanDependency: permittedDep,
@@ -185,6 +211,9 @@ export class OpportunityAdmissionGate {
 
     return {
       admitted,
+      status,
+      rejectionCode,
+      isExpired,
       checklist,
       sourceCertification: sourceCert,
       capabilityResult,

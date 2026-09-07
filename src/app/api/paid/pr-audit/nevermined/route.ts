@@ -21,7 +21,7 @@ import { randomUUID } from 'crypto';
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { prUrl } = body;
+    const targetPrUrl = body.prUrl || (body.repoUrl && typeof body.prNumber === 'number' ? `${body.repoUrl.replace(/\/+$/, '')}/pull/${body.prNumber}` : undefined);
     const requiredPriceUsd = 2.0;
 
     const paymentSignature = req.headers.get('payment-signature');
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
     const tokenHash = NeverminedFacilitator.hashToken(paymentSignature);
 
     // 2. Durable Idempotency Check
-    const cachedExecution = await NeverminedFacilitator.getCachedExecution(tokenHash, prUrl || '');
+    const cachedExecution = await NeverminedFacilitator.getCachedExecution(tokenHash, targetPrUrl || '');
     if (cachedExecution) {
       return NextResponse.json(
         {
@@ -81,7 +81,9 @@ export async function POST(req: NextRequest) {
 
     // 4. Execute Core PR Audit Workload
     const execution = await PRAuditService.executeAudit({
-      prUrl,
+      prUrl: targetPrUrl,
+      repoUrl: body.repoUrl,
+      prNumber: body.prNumber,
       pricePaidUsd: requiredPriceUsd,
       callerRail: 'NEVERMINED_X402',
       paymentToken: paymentSignature,
@@ -115,33 +117,36 @@ export async function POST(req: NextRequest) {
     // 6. Cache Settled Execution in Durable DB Table
     await NeverminedFacilitator.setCachedExecution(
       tokenHash,
-      prUrl,
+      targetPrUrl || '',
       settlement.settlementReference || '',
       execution.result,
       requiredPriceUsd
     );
 
     // 7. Record to Financial Ledger
-    const isCanary = paymentSignature.includes('test') || paymentSignature.includes('sim');
+    const isCanary = paymentSignature.includes('test') || paymentSignature.includes('sim') || paymentSignature.includes('canary');
     const isStripe = verification.sellerSettlementRail === 'STRIPE_EXPRESS';
     const db = getDb();
     await db.execute(
       `INSERT INTO financial_ledger (
-         id, transaction_type, gross_amount, currency, net_amount, fee_amount,
-         source_name, external_reference, payout_method, bucket, recorded_at, metadata
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         id, timestamp, bucket, gross_amount, fees, net_amount, currency,
+         exchange_rate_to_usd, net_usd_equivalent, payout_method, purpose_code,
+         external_reference, payout_transaction_id, notes
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         randomUUID(),
-        'REVENUE_CAPTURE',
-        isCanary ? 0.0 : requiredPriceUsd,
-        'USD',
+        new Date().toISOString(),
+        isCanary ? 'TEST_PAYMENT' : (isStripe ? 'STRIPE_BALANCE_RECEIVED' : 'PAYOUT_PENDING'),
         isCanary ? 0.0 : requiredPriceUsd,
         0.0,
-        'nevermined.io/x402',
-        settlement.settlementReference || `nvm-${randomUUID()}`,
+        isCanary ? 0.0 : requiredPriceUsd,
+        'USD',
+        1.0,
+        isCanary ? 0.0 : requiredPriceUsd,
         'STRIPE',
-        isCanary ? 'TEST_PAYMENT' : (isStripe ? 'STRIPE_BALANCE_RECEIVED' : 'PAYOUT_PENDING'),
-        new Date().toISOString(),
+        'P0802',
+        settlement.settlementReference || `nvm-${randomUUID()}`,
+        settlement.settlementReference || null,
         JSON.stringify({
           protocol: 'nevermined-x402',
           rail: 'STRIPE_EXPRESS',

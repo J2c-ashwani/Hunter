@@ -162,6 +162,7 @@ function createSqliteTestClient(): DbClient {
     "ALTER TABLE opportunity_claims ADD COLUMN provider_claim_verified_at TEXT",
     "ALTER TABLE opportunity_claims ADD COLUMN post_pr_lock_owner TEXT",
     "ALTER TABLE opportunity_claims ADD COLUMN post_pr_lock_expires_at TEXT",
+    "CREATE TABLE IF NOT EXISTS seller_executions (token_hash TEXT PRIMARY KEY, normalized_request_hash TEXT NOT NULL, service_id TEXT NOT NULL, target_resource TEXT NOT NULL, settlement_reference TEXT NOT NULL, settlement_rail TEXT NOT NULL, price_usd REAL NOT NULL, audit_payload TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
   ];
   for (const m of migrations) {
     try { sqlite.exec(m); } catch { /* duplicate column */ }
