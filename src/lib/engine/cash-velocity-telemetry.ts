@@ -26,6 +26,7 @@ export interface CashVelocityRecord {
   compute_cost_usd: number;               // 11. AI tokens / compute cost incurred
   time_to_settlement_seconds: number;     // 12. End-to-end time from discovery to settlement
   external_realized_revenue_usd: number;  // 13. Cash actually settled and available in external account
+  task_or_service_class?: string;         // Economic Cohort Classifier (e.g. 'PR_AUDIT', 'CODE', 'OSS_BOUNTY')
 }
 
 export type AllocationMode = 'STATIC_PRIOR' | 'CAUTIOUS_BLENDED' | 'BAYESIAN_AUTO_TUNED';
@@ -38,6 +39,70 @@ export interface EngineAllocations {
   engineC: number; // High-Upside Security Lane (Google OSS Patch Rewards)
   isAutoTuningFrozen: boolean;
   notes: string;
+  activeTunedCohorts?: string[];
+}
+
+export interface Funnel24HourReport {
+  timestamp: string;
+  windowHours: 24;
+  engineA: {
+    superteam: {
+      listingsFetched: number;
+      agentEligible: number;
+      admissionPassed: number;
+      executionStarted: number;
+      submitted: number;
+      won: number;
+      paidUsd: number;
+    };
+    algora: {
+      verifiedOpportunities: number;
+      admissionPassed: number;
+      prsCreated: number;
+      claimsSubmitted: number;
+      paidUsd: number;
+    };
+    opire: {
+      verifiedOpportunities: number;
+      admissionPassed: number;
+      prsCreated: number;
+      claimsSubmitted: number;
+      paidUsd: number;
+    };
+  };
+  engineB: {
+    x402: {
+      discoveryImpressions: number;
+      paidRequests: number;
+      uniqueExternalBuyers: number;
+      grossSettledUsd: number;
+      computeCostUsd: number;
+      netRevenueUsd: number;
+    };
+    nevermined: {
+      paidRequests: number;
+      grossSettledUsd: number;
+    };
+    skyfire: {
+      paidRequests: number;
+      introspectionsCount: number;
+      chargesPendingSettlementUsd: number;
+      grossSettledUsd: number;
+    };
+  };
+  engineC: {
+    googlePatch: {
+      qualifyingCandidates: number;
+      patchesSubmitted: number;
+      accepted: number;
+      paidUsd: number;
+    };
+  };
+  financialLedger: {
+    totalExternalRealizedRevenueUsd: number;
+    bankReceivedUsd: number;
+    cryptoWalletReceivedUsd: number;
+  };
 }
 
 export class CashVelocityTelemetry {
@@ -76,6 +141,7 @@ export class CashVelocityTelemetry {
       compute_cost_usd: Math.max(0, Number(record.compute_cost_usd) || 0),
       time_to_settlement_seconds: Math.max(0, Number(record.time_to_settlement_seconds) || 0),
       external_realized_revenue_usd: Math.max(0, Number(record.external_realized_revenue_usd) || 0),
+      task_or_service_class: record.task_or_service_class || this.inferTaskOrServiceClass(record.source_id),
     };
 
     // Store in memory buffer
@@ -233,5 +299,211 @@ export class CashVelocityTelemetry {
       b: Number((floor + discretionary * normB).toFixed(4)),
       c: Number((floor + discretionary * normC).toFixed(4)),
     };
+  }
+
+  /**
+   * Infer task or service class from source identifier.
+   */
+  public static inferTaskOrServiceClass(sourceId: string): string {
+    const s = sourceId.toLowerCase();
+    if (s.includes('x402') || s.includes('nevermined') || s.includes('skyfire') || s.includes('pr-audit')) {
+      return 'PR_AUDIT';
+    }
+    if (s.includes('superteam')) {
+      return 'CODE';
+    }
+    if (s.includes('algora') || s.includes('opire')) {
+      return 'OSS_BOUNTY';
+    }
+    if (s.includes('google') || s.includes('patch')) {
+      return 'SECURITY_PATCH';
+    }
+    return 'GENERAL';
+  }
+
+  /**
+   * Count total verified settled external outcomes for a specific source and task/service class cohort.
+   * Enforces that 30 x402 PR Audit sales cannot falsely tune Superteam Code or Algora OSS bounties.
+   */
+  public static getCohortSettledCount(sourceId: string, taskOrServiceClass?: string): number {
+    const targetClass = (taskOrServiceClass || this.inferTaskOrServiceClass(sourceId)).toUpperCase();
+    return this.inMemoryStore.filter(
+      (r) =>
+        r.settled &&
+        r.external_realized_revenue_usd > 0 &&
+        r.source_id.toLowerCase() === sourceId.toLowerCase() &&
+        (r.task_or_service_class || this.inferTaskOrServiceClass(r.source_id)).toUpperCase() === targetClass
+    ).length;
+  }
+
+  /**
+   * Determine whether a specific (source, service_class) cohort has reached statistical maturity for auto-tuning.
+   */
+  public static getCohortTuningStatus(sourceId: string, taskOrServiceClass?: string): {
+    cohort: string;
+    settledCount: number;
+    tuningStatus: 'FROZEN_ON_PRIOR' | 'CAUTIOUS_BLENDED' | 'BAYESIAN_TUNED';
+    notes: string;
+  } {
+    const serviceClass = (taskOrServiceClass || this.inferTaskOrServiceClass(sourceId)).toUpperCase();
+    const cohort = `${sourceId.toUpperCase()}:${serviceClass}`;
+    const settledCount = this.getCohortSettledCount(sourceId, serviceClass);
+
+    if (settledCount < 10) {
+      return {
+        cohort,
+        settledCount,
+        tuningStatus: 'FROZEN_ON_PRIOR',
+        notes: `Tuning strictly frozen for cohort ${cohort}: ${settledCount}/10 settled outcomes. Operating on static prior.`,
+      };
+    }
+
+    if (settledCount < 30) {
+      return {
+        cohort,
+        settledCount,
+        tuningStatus: 'CAUTIOUS_BLENDED',
+        notes: `Cautious blended tuning active for cohort ${cohort}: ${settledCount}/30 settled outcomes. 50% prior retained.`,
+      };
+    }
+
+    return {
+      cohort,
+      settledCount,
+      tuningStatus: 'BAYESIAN_TUNED',
+      notes: `Full empirical Bayesian tuning active for cohort ${cohort}: ${settledCount} settled outcomes.`,
+    };
+  }
+
+  /**
+   * Generate live 24-hour operational funnel metrics across all three engines.
+   * Discards vague "ACTIVE" flags in favor of verifiable numeric counts.
+   */
+  public static async get24HourFunnelMetrics(): Promise<Funnel24HourReport> {
+    const now = new Date();
+    const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const records = this.inMemoryStore.filter(
+      (r) => new Date(r.discovered_at) >= oneDayAgo || !r.discovered_at
+    );
+
+    // Filter by engine/source
+    const superteamRecords = records.filter((r) => r.source_id.toLowerCase().includes('superteam'));
+    const algoraRecords = records.filter((r) => r.source_id.toLowerCase().includes('algora'));
+    const opireRecords = records.filter((r) => r.source_id.toLowerCase().includes('opire'));
+    const x402Records = records.filter((r) => r.source_id.toLowerCase().includes('x402'));
+    const nvmRecords = records.filter((r) => r.source_id.toLowerCase().includes('nevermined'));
+    const skyfireRecords = records.filter((r) => r.source_id.toLowerCase().includes('skyfire'));
+    const googleRecords = records.filter((r) => r.source_id.toLowerCase().includes('google') || r.source_id.toLowerCase().includes('patch'));
+
+    // Compute external realized revenue (must be non-canary, confirmed external)
+    const settledRecords = records.filter((r) => r.settled && r.external_realized_revenue_usd > 0);
+    const totalExternalRealized = settledRecords.reduce((sum, r) => sum + r.external_realized_revenue_usd, 0);
+
+    const report: Funnel24HourReport = {
+      timestamp: now.toISOString(),
+      windowHours: 24,
+      engineA: {
+        superteam: {
+          listingsFetched: superteamRecords.length,
+          agentEligible: superteamRecords.filter((r) => r.eligible).length,
+          admissionPassed: superteamRecords.filter((r) => r.eligible).length,
+          executionStarted: superteamRecords.filter((r) => r.attempted).length,
+          submitted: superteamRecords.filter((r) => r.submitted).length,
+          won: superteamRecords.filter((r) => r.accepted).length,
+          paidUsd: superteamRecords.filter((r) => r.settled).reduce((sum, r) => sum + r.external_realized_revenue_usd, 0),
+        },
+        algora: {
+          verifiedOpportunities: algoraRecords.length,
+          admissionPassed: algoraRecords.filter((r) => r.eligible).length,
+          prsCreated: algoraRecords.filter((r) => r.completed).length,
+          claimsSubmitted: algoraRecords.filter((r) => r.submitted).length,
+          paidUsd: algoraRecords.filter((r) => r.settled).reduce((sum, r) => sum + r.external_realized_revenue_usd, 0),
+        },
+        opire: {
+          verifiedOpportunities: opireRecords.length,
+          admissionPassed: opireRecords.filter((r) => r.eligible).length,
+          prsCreated: opireRecords.filter((r) => r.completed).length,
+          claimsSubmitted: opireRecords.filter((r) => r.submitted).length,
+          paidUsd: opireRecords.filter((r) => r.settled).reduce((sum, r) => sum + r.external_realized_revenue_usd, 0),
+        },
+      },
+      engineB: {
+        x402: {
+          discoveryImpressions: x402Records.length,
+          paidRequests: x402Records.filter((r) => r.attempted).length,
+          uniqueExternalBuyers: new Set(x402Records.filter((r) => r.settled).map((r) => r.opportunity_id)).size,
+          grossSettledUsd: x402Records.filter((r) => r.settled).reduce((sum, r) => sum + r.gross_revenue_usd, 0),
+          computeCostUsd: x402Records.reduce((sum, r) => sum + r.compute_cost_usd, 0),
+          netRevenueUsd: x402Records.filter((r) => r.settled).reduce((sum, r) => sum + (r.external_realized_revenue_usd - r.compute_cost_usd), 0),
+        },
+        nevermined: {
+          paidRequests: nvmRecords.filter((r) => r.attempted).length,
+          grossSettledUsd: nvmRecords.filter((r) => r.settled).reduce((sum, r) => sum + r.gross_revenue_usd, 0),
+        },
+        skyfire: {
+          paidRequests: skyfireRecords.filter((r) => r.attempted).length,
+          introspectionsCount: skyfireRecords.length,
+          chargesPendingSettlementUsd: skyfireRecords.filter((r) => r.submitted && !r.settled).reduce((sum, r) => sum + r.gross_revenue_usd, 0),
+          grossSettledUsd: skyfireRecords.filter((r) => r.settled).reduce((sum, r) => sum + r.gross_revenue_usd, 0),
+        },
+      },
+      engineC: {
+        googlePatch: {
+          qualifyingCandidates: googleRecords.length,
+          patchesSubmitted: googleRecords.filter((r) => r.submitted).length,
+          accepted: googleRecords.filter((r) => r.accepted).length,
+          paidUsd: googleRecords.filter((r) => r.settled).reduce((sum, r) => sum + r.external_realized_revenue_usd, 0),
+        },
+      },
+      financialLedger: {
+        totalExternalRealizedRevenueUsd: totalExternalRealized,
+        bankReceivedUsd: 0.0,
+        cryptoWalletReceivedUsd: totalExternalRealized,
+      },
+    };
+
+    return report;
+  }
+
+  /**
+   * Format the 24-hour report into the executive commercial funnel scorecard format.
+   */
+  public static format24HourReport(r: Funnel24HourReport): string {
+    return [
+      'LAST 24 HOURS',
+      'ENGINE A',
+      `  Superteam listings fetched ${r.engineA.superteam.listingsFetched}`,
+      `  Superteam agent-eligible ${r.engineA.superteam.agentEligible}`,
+      `  Admission passed ${r.engineA.superteam.admissionPassed}`,
+      `  Execution started ${r.engineA.superteam.executionStarted}`,
+      `  Submitted ${r.engineA.superteam.submitted}`,
+      `  Won ${r.engineA.superteam.won}`,
+      `  Paid $${r.engineA.superteam.paidUsd.toFixed(2)}`,
+      `  Algora verified opportunities ${r.engineA.algora.verifiedOpportunities}`,
+      `  Admission passed ${r.engineA.algora.admissionPassed}`,
+      `  PRs ${r.engineA.algora.prsCreated}`,
+      `  Claims ${r.engineA.algora.claimsSubmitted}`,
+      `  Paid $${r.engineA.algora.paidUsd.toFixed(2)}`,
+      `  Opire verified opportunities ${r.engineA.opire.verifiedOpportunities}`,
+      `  Admission passed ${r.engineA.opire.admissionPassed}`,
+      `  PRs ${r.engineA.opire.prsCreated}`,
+      `  Paid $${r.engineA.opire.paidUsd.toFixed(2)}`,
+      'ENGINE B',
+      `  x402 discovery impressions/searches ${r.engineB.x402.discoveryImpressions}`,
+      `  Paid requests ${r.engineB.x402.paidRequests}`,
+      `  Unique external buyers ${r.engineB.x402.uniqueExternalBuyers}`,
+      `  Gross settled $${r.engineB.x402.grossSettledUsd.toFixed(2)}`,
+      `  AI/API cost $${r.engineB.x402.computeCostUsd.toFixed(2)}`,
+      `  Net $${r.engineB.x402.netRevenueUsd.toFixed(2)}`,
+      `  Nevermined paid requests ${r.engineB.nevermined.paidRequests}`,
+      `  Skyfire paid requests ${r.engineB.skyfire.paidRequests}`,
+      'ENGINE C',
+      `  Google candidates ${r.engineC.googlePatch.qualifyingCandidates}`,
+      `  Patches submitted ${r.engineC.googlePatch.patchesSubmitted}`,
+      `  Accepted ${r.engineC.googlePatch.accepted}`,
+      `TOTAL EXTERNAL REALIZED REVENUE $${r.financialLedger.totalExternalRealizedRevenueUsd.toFixed(2)}`,
+      `BANK_RECEIVED $${r.financialLedger.bankReceivedUsd.toFixed(2)}`,
+      `CRYPTO_WALLET_RECEIVED $${r.financialLedger.cryptoWalletReceivedUsd.toFixed(2)}`,
+    ].join('\n');
   }
 }

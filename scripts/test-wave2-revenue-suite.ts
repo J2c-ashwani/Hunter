@@ -195,6 +195,49 @@ async function runTests() {
   );
   assert(pendingSettlement.settledAmountUsd === 2.0, 'Records exact settled charge amount ($2.00)');
 
+  // Skyfire Token Introspection Tests (P0 Economic Defense)
+  const buildSkyfireTestToken = (payload: any) => {
+    const header = { alg: 'ES256', typ: 'kya-pay+jwt' };
+    return [
+      Buffer.from(JSON.stringify(header)).toString('base64'),
+      Buffer.from(JSON.stringify({ iss: 'https://app.skyfire.xyz', env: 'production', exp: Math.floor(Date.now() / 1000) + 3600, ...payload })).toString('base64'),
+      'dummy-es256-signature-1234567890',
+    ].join('.');
+  };
+
+  const fundedToken = buildSkyfireTestToken({ jti: 'jti-funded-01', remainingBalance: 10.0 });
+  const introValid = await SkyfireTokenProcessor.introspectToken(fundedToken, 2.0);
+  assert(introValid.isValid === true && introValid.active === true, 'Introspection accepts active token with $10 balance');
+  assert(introValid.remainingBalanceUsd === 10.0, 'Introspection reports correct remaining balance');
+
+  const lowBalToken = buildSkyfireTestToken({ jti: 'jti-low-bal-02', remainingBalance: 0.50 });
+  const introLow = await SkyfireTokenProcessor.introspectToken(lowBalToken, 2.0);
+  assert(introLow.isValid === false, 'Introspection rejects token with insufficient balance ($0.50 < $2.00)');
+  assert(introLow.error?.includes('insufficient') || introLow.error?.includes('below required'), 'Introspection error explains insufficient balance');
+
+  const exhaustedToken = buildSkyfireTestToken({ jti: 'jti-exhausted-03', active: false });
+  const introExhausted = await SkyfireTokenProcessor.introspectToken(exhaustedToken, 2.0);
+  assert(introExhausted.isValid === false && introExhausted.active === false, 'Introspection rejects inactive/exhausted token');
+
+  // Durable Idempotency Cache Test (token_jti + target resource)
+  SkyfireTokenProcessor.clearCache();
+  await SkyfireTokenProcessor.setCachedExecution(
+    'jti-funded-01',
+    'https://github.com/facebook/react/pull/28000',
+    'skyfire-chg-abc',
+    { testResult: true },
+    2.0
+  );
+
+  // Same jti and same PR -> returns cached execution without rerunning Gemini
+  const cachedHit = await SkyfireTokenProcessor.getCachedExecution('jti-funded-01', 'https://github.com/facebook/react/pull/28000');
+  assert(Boolean(cachedHit), 'Durable idempotency returns cached execution on repeated token + PR query');
+  assert(cachedHit.settlementReference === 'skyfire-chg-abc', 'Cached execution preserves settlement reference');
+
+  // Same jti but DIFFERENT PR -> returns null (allows multi-use token to purchase distinct PR audits)
+  const cachedMiss = await SkyfireTokenProcessor.getCachedExecution('jti-funded-01', 'https://github.com/facebook/react/pull/28001');
+  assert(cachedMiss === null, 'Multi-use token allows purchasing distinct PR target without cache collision');
+
   // ─────────────────────────────────────────────────────────────────────────────
   // 5. Dynamic Cash Velocity Telemetry (13 Fields & Bayesian Gating)
   // ─────────────────────────────────────────────────────────────────────────────
@@ -278,6 +321,29 @@ async function runTests() {
   assert(allocBayesian.engineA >= 0.15, 'Engine A respects >= 15% exploration floor');
   assert(allocBayesian.engineB >= 0.15, 'Engine B respects >= 15% exploration floor');
   assert(allocBayesian.engineC >= 0.15, 'Engine C respects >= 15% exploration floor');
+
+  // Cohort-Level Isolation Tests (P1 Statistical Gating)
+  // The 20 events simulated above were for cdp_x402_base (PR_AUDIT)
+  const x402Cohort = CashVelocityTelemetry.getCohortTuningStatus('cdp_x402_base', 'PR_AUDIT');
+  assert(x402Cohort.tuningStatus === 'CAUTIOUS_BLENDED' || x402Cohort.tuningStatus === 'BAYESIAN_TUNED', 'CDP_X402_BASE:PR_AUDIT cohort tracks its own settled outcomes');
+
+  // Superteam and Algora cohorts remain strictly FROZEN_ON_PRIOR because x402 sales cannot train them
+  const superteamCohort = CashVelocityTelemetry.getCohortTuningStatus('superteam', 'CODE');
+  assert(superteamCohort.tuningStatus === 'FROZEN_ON_PRIOR', 'SUPERTEAM:CODE cohort remains strictly FROZEN_ON_PRIOR (0 settled outcomes)');
+
+  const algoraCohort = CashVelocityTelemetry.getCohortTuningStatus('algora', 'OSS_BOUNTY');
+  assert(algoraCohort.tuningStatus === 'FROZEN_ON_PRIOR', 'ALGORA:OSS_BOUNTY cohort remains strictly FROZEN_ON_PRIOR (isolated from other sources)');
+
+  // 24-Hour Funnel Report Verification (P1 Operational Visibility)
+  const funnelReport = await CashVelocityTelemetry.get24HourFunnelMetrics();
+  assert(typeof funnelReport.engineA.superteam.listingsFetched === 'number', '24h funnel provides numeric Superteam listings count');
+  assert(typeof funnelReport.engineB.x402.paidRequests === 'number', '24h funnel provides numeric x402 paid requests count');
+  assert(typeof funnelReport.financialLedger.totalExternalRealizedRevenueUsd === 'number', '24h funnel provides numeric external realized revenue');
+
+  const formattedReport = CashVelocityTelemetry.format24HourReport(funnelReport);
+  assert(formattedReport.includes('LAST 24 HOURS'), 'Formatted 24h report includes LAST 24 HOURS header');
+  assert(formattedReport.includes('Superteam listings fetched'), 'Formatted report lists Superteam metrics');
+  assert(formattedReport.includes('TOTAL EXTERNAL REALIZED REVENUE'), 'Formatted report lists TOTAL EXTERNAL REALIZED REVENUE');
 
   // ─────────────────────────────────────────────────────────────────────────────
   // 6. Huntr Dynamic Policy Gate & AgenC Watchlist Invariant
@@ -368,6 +434,20 @@ async function runTests() {
   });
   const resSkyfireNoAuth = await skyfirePost(reqSkyfireNoAuth);
   assert(resSkyfireNoAuth.status === 402, 'Skyfire endpoint returns HTTP 402 without kyapay-token');
+
+  // 5. Dedicated Skyfire POST with exhausted token -> HTTP 402 with TokenIntrospectionFailed
+  const reqSkyfireExhausted = new NextRequest('http://localhost:3000/api/paid/pr-audit/skyfire', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'kyapay-token': exhaustedToken,
+    },
+    body: JSON.stringify({ repoUrl: 'https://github.com/facebook/react', prNumber: 28000 }),
+  });
+  const resSkyfireExhausted = await skyfirePost(reqSkyfireExhausted);
+  assert(resSkyfireExhausted.status === 402, 'Skyfire endpoint rejects exhausted token with HTTP 402 before compute');
+  const exhaustedData = await resSkyfireExhausted.json();
+  assert(exhaustedData.error === 'TokenIntrospectionFailed', 'Returns TokenIntrospectionFailed error code');
 
   // ─────────────────────────────────────────────────────────────────────────────
   // Summary

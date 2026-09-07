@@ -65,6 +65,39 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 2b. Introspect Token Validity & Balance BEFORE spending AI compute (P0 Economic Defense)
+    const introspection = await SkyfireTokenProcessor.introspectToken(token, requiredPriceUsd);
+    if (!introspection.isValid || !introspection.active) {
+      return NextResponse.json(
+        {
+          error: 'TokenIntrospectionFailed',
+          message: 'Skyfire token introspection failed: Token is inactive, revoked, or has insufficient balance.',
+          details: introspection.error,
+          remainingBalanceUsd: introspection.remainingBalanceUsd,
+        },
+        { status: 402 }
+      );
+    }
+
+    // 2c. Check Durable Idempotency Cache (token_jti + normalized prUrl)
+    const tokenJti = introspection.jti || SkyfireTokenProcessor.hashToken(token);
+    const cachedExecution = await SkyfireTokenProcessor.getCachedExecution(tokenJti, prUrl || '');
+    if (cachedExecution) {
+      return NextResponse.json(
+        {
+          ...cachedExecution.auditPayload,
+          settlementReceipt: {
+            chargeId: cachedExecution.settlementReference,
+            settlementState: 'SKYFIRE_SETTLEMENT_PENDING',
+            estimatedSettlementWindowHours: 51,
+            protocol: 'skyfire-kyapay',
+            cached: true,
+          },
+        },
+        { status: 200 }
+      );
+    }
+
     // 3. Execute Core PR Audit Workload (Service delivered prior to charge)
     const execution = await PRAuditService.executeAudit({
       prUrl,
@@ -97,6 +130,15 @@ export async function POST(req: NextRequest) {
         { status: 502 }
       );
     }
+
+    // Persist settled execution to durable idempotency cache
+    await SkyfireTokenProcessor.setCachedExecution(
+      tokenJti,
+      prUrl || '',
+      charge.chargeId || `skyfire-${randomUUID().slice(0, 8)}`,
+      execution.result,
+      requiredPriceUsd
+    );
 
     // 5. Record to Financial Ledger: strictly SKYFIRE_SETTLEMENT_PENDING (P0-6 Accounting Invariant)
     const isCanary = token.includes('test') || token.includes('sim') || token.includes('canary');
