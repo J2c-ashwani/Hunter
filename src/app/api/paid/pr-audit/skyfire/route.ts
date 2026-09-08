@@ -26,19 +26,26 @@ export async function POST(req: NextRequest) {
     const targetPrUrl = body.prUrl || (body.repoUrl && typeof body.prNumber === 'number' ? `${body.repoUrl.replace(/\/+$/, '')}/pull/${body.prNumber}` : undefined);
     const requiredPriceUsd = 2.0;
 
-    // 1. Inspect Skyfire token: preferred header 'kyapay-token' (or fallback 'skyfire-pay-token' / body)
-    const token = req.headers.get('kyapay-token') || req.headers.get('skyfire-pay-token') || bodyToken;
+    // 1. Inspect Skyfire token: checks registered delivery headers (kyapay-token, skyfire-pay-id, fallback, or body)
+    const configuredHeader = process.env.SKYFIRE_TOKEN_HEADER || 'kyapay-token';
+    const token = req.headers.get(configuredHeader) ||
+                  req.headers.get('kyapay-token') ||
+                  req.headers.get('skyfire-pay-id') ||
+                  req.headers.get('skyfire-pay-token') ||
+                  bodyToken;
 
     if (!token) {
       return NextResponse.json(
         {
           error: 'Payment Required',
-          message: 'Payment of $2.00 USD required via Skyfire KYA-Pay token.',
+          message: 'Payment of $2.00 USD required via Skyfire token.',
           paymentRequirement: {
             protocol: 'skyfire-kyapay',
             amount: requiredPriceUsd,
             currency: 'USD',
-            header: 'kyapay-token',
+            deliveryMethod: 'header',
+            header: configuredHeader,
+            alternateHeaders: ['kyapay-token', 'skyfire-pay-id'],
             serviceId: process.env.SKYFIRE_SERVICE_ID || 'hunter-pr-audit-v1',
             jwksUrl: SkyfireTokenProcessor.JWKS_URL,
             issuer: SkyfireTokenProcessor.EXPECTED_ISSUER,
@@ -47,8 +54,7 @@ export async function POST(req: NextRequest) {
         {
           status: 402,
           headers: {
-            'X-Payment-Required': 'kyapay-token',
-            'X-Price': '2.00 USD',
+            'Content-Type': 'application/json',
           },
         }
       );

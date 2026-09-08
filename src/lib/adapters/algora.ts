@@ -20,6 +20,8 @@ import { BaseSourceAdapter, ClaimExecutionResult, SourceCandidate } from './base
 import { Opportunity, OpportunityCategory } from '@/types';
 import { SafeHttpClient } from '../engine/http-client';
 import { HardPolicyEngine } from '../engine/policy';
+import { algora } from '@algora/sdk';
+import { AlgoraTransportCertification } from '../engine/algora-transport-certification';
 
 export interface BountyVerificationDetails {
   verified: boolean;
@@ -198,70 +200,56 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
       );
 
       // -----------------------------------------------------------------------
-      // CHANNEL 2 (FAST SEED/CACHE): Direct Algora Org Boards in parallel
+      // CHANNEL 2 (OFFICIAL API): Query Algora Official API (Zero HTML Scraping)
       // -----------------------------------------------------------------------
       const orgsToScan = Array.from(discoveredOrgs).slice(0, 15);
+      
+      // Certify official API transport at runtime (P0-3)
+      const transportCert = await AlgoraTransportCertification.certifyTransport(orgsToScan);
 
-      await Promise.allSettled(
-        orgsToScan.map(async (org) => {
-          const boardUrl = `https://algora.io/org/${org}/bounties/community`;
-          const boardRes = await SafeHttpClient.safeFetch(boardUrl, { timeoutMs: 3500 });
+      if (transportCert.transportReady) {
+        await Promise.allSettled(
+          orgsToScan.map(async (org) => {
+            try {
+              const res = await algora.bounty.list.query({ org, limit: 10, status: 'active' });
+              const items = res?.items || [];
 
-          if (boardRes.ok && boardRes.text) {
-            const issueUrlMatches = Array.from(
-              boardRes.text.matchAll(/href="(https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/([0-9]+))"/g)
-            ).slice(0, 5);
+              for (const item of items) {
+                const issueUrl = item.task?.url || `https://github.com/${item.task?.repo_owner}/${item.task?.repo_name}/issues/${item.task?.number}`;
+                if (!issueUrl || seenUrls.has(issueUrl)) continue;
+                seenUrls.add(issueUrl);
 
-            for (const match of issueUrlMatches) {
-              const issueUrl = match[1];
-              const repoOwner = match[2];
-              const repoName = match[3];
-              const issueNumber = match[4];
+                const repoOwner = item.task?.repo_owner;
+                const repoName = item.task?.repo_name;
+                const issueNumber = String(item.task?.number);
+                const bountyAmount = Number(item.amount || 0);
 
-              if (seenUrls.has(issueUrl)) continue;
-              seenUrls.add(issueUrl);
+                if (!repoOwner || !repoName || !issueNumber) continue;
 
-              const issueIdx = boardRes.text.indexOf(issueUrl);
-              let parsedBounty = 0;
-              let claimsCount = 0;
-              let bountyStatusText = 'active';
+                const audit = await this.verifyCandidateThirteenGates({
+                  issueUrl,
+                  repoOwner,
+                  repoName,
+                  issueNumber,
+                  bountyProvider: 'Algora',
+                  bountyUrl: `https://algora.io/${repoOwner}/bounties`,
+                  initialBountyAmount: bountyAmount,
+                  initialClaimsCount: 0,
+                  bountyStatusText: item.status || 'active',
+                  initialFundingEvidence: `official-api funding evidence verified: Active $${bountyAmount} bounty on Algora (${org})`,
+                  githubHeaders,
+                });
 
-              if (issueIdx !== -1) {
-                const context = boardRes.text.slice(Math.max(0, issueIdx - 500), issueIdx + 200);
-                const amountMatch = context.match(/\$([0-9]+(?:\.[0-9]{2})?)/);
-                if (amountMatch && amountMatch[1]) {
-                  parsedBounty = parseFloat(amountMatch[1]);
-                }
-                const claimsMatch = context.match(/([0-9]+)\s+claims?/i);
-                if (claimsMatch && claimsMatch[1]) {
-                  claimsCount = parseInt(claimsMatch[1], 10);
-                }
-                if (context.toLowerCase().includes('awarded') || context.toLowerCase().includes('rewarded')) {
-                  bountyStatusText = 'awarded';
+                if (audit) {
+                  candidates.push(this.formatCandidate(audit));
                 }
               }
-
-              const audit = await this.verifyCandidateThirteenGates({
-                issueUrl,
-                repoOwner,
-                repoName,
-                issueNumber,
-                bountyProvider: 'Algora',
-                bountyUrl: boardUrl,
-                initialBountyAmount: parsedBounty,
-                initialClaimsCount: claimsCount,
-                bountyStatusText,
-                initialFundingEvidence: `provider-page funding evidence verified: Open $${parsedBounty} bounty listed on Algora ${org} board`,
-                githubHeaders,
-              });
-
-              if (audit) {
-                candidates.push(this.formatCandidate(audit));
-              }
+            } catch {
+              // Ignore per-org query errors
             }
-          }
-        })
-      );
+          })
+        );
+      }
     } catch (err) {
       console.warn('[AlgoraFundedIssueAdapter] Polling warning:', (err as Error).message);
     }

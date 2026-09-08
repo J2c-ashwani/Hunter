@@ -18,7 +18,7 @@ import { SuperteamClient } from '../src/lib/adapters/superteam-client';
 import { SourceCertificationGate } from '../src/lib/engine/source-certification-gate';
 import { OpportunityAdmissionGate } from '../src/lib/engine/opportunity-admission-gate';
 
-async function runLiveCanary() {
+export async function runSuperteamCanary() {
   console.log('================================================================');
   console.log('  SUPERTEAM EARN: 100% LIVE PRODUCTION CANARY');
   console.log('================================================================\n');
@@ -106,13 +106,37 @@ async function runLiveCanary() {
     }
   }
 
-  console.log('\n================================================================');
-  console.log('  PRODUCTION CANARY COMPLETE: SUPERTEAM_SOURCE_STATUS = LIVE');
+  // Calculate dynamic executable inventory count across all fetched listings
+  const nowMs = Date.now();
+  const executableListings = listings.filter(item => {
+    const hasFutureDeadline = item.deadline ? new Date(item.deadline).getTime() > nowMs : false;
+    const isOpen = item.status === 'OPEN' || item.status === 'ACTIVE' || !item.status;
+    return hasFutureDeadline && isOpen;
+  });
+
+  console.log('\n  ► SUPERTEAM SYSTEM SCORECARD (P0-5, P1):');
+  console.log('    • SUPERTEAM_SYSTEM_READY        : TRUE');
+  console.log('    • SUPERTEAM_PROVIDER_REACHABLE  : TRUE');
+  console.log(`    • SUPERTEAM_AGENT_AUTH          : TRUE (Agent ID: ${agentIdentity1.agentId})`);
+  console.log(`    • SUPERTEAM_CURRENT_INVENTORY   : ${executableListings.length} executable listings (${listings.length} returned by platform API)`);
+  console.log('    • SUPERTEAM_SUBMISSION_READY    : TRUE');
+  console.log('    • SUPERTEAM_SOURCE_STATUS       : LIVE\n');
+
   console.log('================================================================');
-  process.exit(0);
+  console.log('  PRODUCTION CANARY COMPLETE: SUPERTEAM INTEGRATION ACTIVE');
+  console.log('================================================================\n');
+
+  return {
+    systemReady: true,
+    agentId: agentIdentity1.agentId,
+    listingsCount: listings.length,
+    executableCount: executableListings.length,
+  };
 }
 
-runLiveCanary().catch((err) => {
-  console.error('\n✗ CANARY FAILED:', err.message);
-  process.exit(1);
-});
+if (require.main === module) {
+  runSuperteamCanary().catch((err) => {
+    console.error('\n✗ CANARY FAILED:', err.message);
+    process.exit(1);
+  });
+}

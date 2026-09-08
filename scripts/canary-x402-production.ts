@@ -18,15 +18,15 @@ if (fs.existsSync(envLocalPath)) {
   }
 }
 
-import { CDPSupportedNetworkResolver } from '/Users/ashwanikumar/Documents/antigravity/resilient-pasteur/src/lib/security/cdp-supported-network-resolver';
-import { CDPX402Facilitator } from '/Users/ashwanikumar/Documents/antigravity/resilient-pasteur/src/lib/security/cdp-x402-facilitator';
-import { BazaarMetadataBuilder } from '/Users/ashwanikumar/Documents/antigravity/resilient-pasteur/src/lib/security/bazaar-metadata-builder';
-import { POST as x402Handler } from '/Users/ashwanikumar/Documents/antigravity/resilient-pasteur/src/app/api/paid/pr-audit/x402/route';
+import { CDPSupportedNetworkResolver } from '../src/lib/security/cdp-supported-network-resolver';
+import { CDPX402Facilitator } from '../src/lib/security/cdp-x402-facilitator';
+import { BazaarMetadataBuilder } from '../src/lib/security/bazaar-metadata-builder';
+import { POST as x402Handler } from '../src/app/api/paid/pr-audit/x402/route';
 import { NextRequest } from 'next/server';
-import { SafeHttpClient } from '/Users/ashwanikumar/Documents/antigravity/resilient-pasteur/src/lib/engine/http-client';
-import { BaseOnChainVerifier } from '/Users/ashwanikumar/Documents/antigravity/resilient-pasteur/src/lib/security/base-onchain-verifier';
+import { SafeHttpClient } from '../src/lib/engine/http-client';
+import { BaseOnChainVerifier } from '../src/lib/security/base-onchain-verifier';
 
-async function runX402Canary() {
+export async function runX402Canary() {
   console.log('═══════════════════════════════════════════════════════════════════════');
   console.log('  HUNTER X402 PRODUCTION CANARY & BAZAAR INDEXING VALIDATOR');
   console.log('═══════════════════════════════════════════════════════════════════════\n');
@@ -199,21 +199,8 @@ async function runX402Canary() {
   console.log(`  • PayTo Destination Match : ${chainCheck.isCorrectPayTo ? 'YES' : 'NO'}`);
   console.log(`  • Transferred Amount Match: ${chainCheck.isCorrectAmount ? 'YES' : 'NO'}`);
 
-  console.log('\n  ► OFFICIAL CANARY CERTIFICATION STATUS:');
-  console.log('    • X402 CHALLENGE GENERATION : PASS');
-  console.log('    • X402 PAYMENT PAYLOAD FLOW : PASS');
-  console.log(`    • X402 SETTLEMENT           : ${chainCheck.verified ? 'PASS' : 'NOT PROVEN'}`);
-  console.log(`    • X402 MAINNET SETTLEMENT   : ${chainCheck.verified ? 'PASS' : 'NOT PROVEN'}`);
-  console.log(`    • X402 ONCHAIN RECEIPT      : ${chainCheck.verified ? 'PASS' : 'NOT PROVEN'}`);
-
-  console.log('\n  ► STRICT COMMERCIAL ACCOUNTING:');
-  console.log('    * SELF_FUNDED_CANARY  = TRUE');
-  console.log('    * REAL_REVENUE        = $0.00 USD (Non-revenue activation)');
-  console.log('    * BANK_RECEIVED       = $0.00 USD');
-  console.log(`    * ON_CHAIN_USDC_PROOF = ${chainCheck.verified ? 'VERIFIED_ON_CHAIN' : 'NOT_PROVEN'}\n`);
-
   // ── Step 4: Bazaar & Agentic Market Indexing Discovery Query ──────────────
-  console.log('[Step 4] Checking Bazaar & Agentic Market Indexing Status...');
+  console.log('\n[Step 4] Checking Bazaar & Agentic Market Indexing Status...');
   let bazaarIndexed = false;
   let agenticMarketIndexed = false;
 
@@ -229,8 +216,23 @@ async function runX402Canary() {
     // External registry unavailable or pending crawl
   }
 
-  console.log(`  - Bazaar Indexing Status        : ${bazaarIndexed ? 'INDEXED' : 'UNVERIFIED (Awaiting CDP facilitator batch sync)'}`);
+  const isSellerFullyActive = chainCheck.verified && bazaarIndexed;
+
+  console.log(`  - Bazaar Indexing Status        : ${bazaarIndexed ? 'INDEXED' : 'UNVERIFIED (Awaiting CDP batch sync)'}`);
   console.log(`  - Agentic Market Discovery      : ${agenticMarketIndexed ? 'INDEXED' : 'UNVERIFIED (Awaiting Bazaar propagation)'}`);
+
+  console.log('\n  ► OFFICIAL X402 SCORECARD STATUS (P0-4):');
+  console.log('    • X402_PROTOCOL_READY         : YES');
+  console.log('    • X402_ENDPOINT_DEPLOYED      : YES');
+  console.log(`    • X402_MAINNET_SETTLEMENT     : ${chainCheck.verified ? 'PASS' : 'NOT_PROVEN'}`);
+  console.log(`    • X402_MARKET_DISCOVERABLE    : ${bazaarIndexed ? 'YES' : 'UNVERIFIED'}`);
+  console.log(`    • X402_SELLER_FULLY_ACTIVE    : ${isSellerFullyActive ? 'YES' : 'NO'}`);
+
+  console.log('\n  ► STRICT COMMERCIAL ACCOUNTING:');
+  console.log('    * SELF_FUNDED_CANARY          = TRUE');
+  console.log('    * REAL_REVENUE                = $0.00 USD (Non-revenue activation)');
+  console.log('    * BANK_RECEIVED               = $0.00 USD');
+  console.log(`    * ON_CHAIN_USDC_PROOF         = ${chainCheck.verified ? 'VERIFIED_ON_CHAIN' : 'NOT_PROVEN'}\n`);
   console.log('═══════════════════════════════════════════════════════════════════════\n');
 
   return {
@@ -241,12 +243,16 @@ async function runX402Canary() {
     realRevenue: 0.0,
     bazaarIndexed,
     agenticMarketIndexed,
+    chainCheck,
+    isSellerFullyActive,
   };
 }
 
-runX402Canary()
-  .then(() => process.exit(0))
-  .catch((err) => {
-    console.error('Canary error:', err.message);
-    process.exit(1);
-  });
+if (require.main === module) {
+  runX402Canary()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error('Canary error:', err.message);
+      process.exit(1);
+    });
+}

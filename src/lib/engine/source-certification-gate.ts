@@ -21,6 +21,14 @@ export interface SourceCertificationChecklist {
   sourceProductionGrade: boolean;
 }
 
+export interface AlgoraAutomationAuthorization {
+  type: 'WRITTEN_PROVIDER_PERMISSION' | 'CONTRACTUAL_PERMISSION' | 'ACCOUNT_SPECIFIC_AUTOMATION_AUTHORIZATION';
+  reference: string;
+  verifiedAt: string;
+  scope?: 'DISCOVERY_ONLY' | 'FULL_AUTONOMOUS_EXECUTION';
+  expiresAt?: string;
+}
+
 export interface SourceCertificationResult {
   certified: boolean;
   provider: string;
@@ -98,27 +106,58 @@ export class SourceCertificationGate {
 
       case 'algora.io':
       case 'algora': {
-        const hasPermissionRef = Boolean(
-          process.env.ALGORA_DOCUMENTED_PERMISSION_REF &&
-          process.env.ALGORA_DOCUMENTED_PERMISSION_REF.trim().length > 0
+        const rawAuthJson = process.env.ALGORA_AUTOMATION_AUTHORIZATION;
+        const rawRef = (process.env.ALGORA_DOCUMENTED_PERMISSION_REF || '').trim();
+        
+        let authObject: AlgoraAutomationAuthorization | null = null;
+        if (rawAuthJson) {
+          try {
+            authObject = JSON.parse(rawAuthJson);
+          } catch {
+            // invalid JSON
+          }
+        }
+
+        // P0-1: A documentation URL (e.g. docs.algora.io) is NOT written consent for autonomous bots
+        const isDocUrl = rawRef.includes('docs.algora.io') || rawRef.includes('algora.io/docs') || rawRef.includes('/overview');
+        const isKnownWrittenType = authObject?.type === 'WRITTEN_PROVIDER_PERMISSION' ||
+                                  authObject?.type === 'CONTRACTUAL_PERMISSION' ||
+                                  authObject?.type === 'ACCOUNT_SPECIFIC_AUTOMATION_AUTHORIZATION';
+
+        const isExpired = Boolean(authObject?.expiresAt && new Date(authObject.expiresAt).getTime() < Date.now());
+
+        const hasValidWrittenPermission = Boolean(
+          !isDocUrl && (
+            (authObject && isKnownWrittenType && !isExpired && authObject.reference?.trim().length > 0) ||
+            (!authObject && rawRef.length > 0 && !isDocUrl && !rawRef.startsWith('http://') && !rawRef.startsWith('https://'))
+          )
         );
-        const algoraLinked = process.env.ALGORA_ACCOUNT_LINKED === 'true' || Boolean(process.env.ALGORA_STRIPE_ACCOUNT_ID || process.env.STRIPE_CONNECT_ACCOUNT_ID || hasPermissionRef);
+
+        const algoraLinked = process.env.ALGORA_ACCOUNT_LINKED === 'true' || Boolean(process.env.ALGORA_STRIPE_ACCOUNT_ID || process.env.STRIPE_CONNECT_ACCOUNT_ID);
         const algoraAuth = process.env.ALGORA_AUTOMATION_AUTHORIZED !== 'false';
-        const algoraStripe = process.env.ALGORA_STRIPE_EXTERNALLY_VERIFIED === 'true' || Boolean(process.env.ALGORA_STRIPE_ACCOUNT_ID || process.env.STRIPE_CONNECT_ACCOUNT_ID || hasPermissionRef);
+        const algoraStripe = process.env.ALGORA_STRIPE_EXTERNALLY_VERIFIED === 'true' || Boolean(process.env.ALGORA_STRIPE_ACCOUNT_ID || process.env.STRIPE_CONNECT_ACCOUNT_ID);
 
         const checklist: SourceCertificationChecklist = {
-          automationPermitted: hasPermissionRef && algoraAuth,
+          automationPermitted: hasValidWrittenPermission && algoraAuth,
           officialProtocolAvailable: true, // /attempt + /claim
           operatorEligible: true, // Stripe Express onboarded
           payoutMechanismUnderstood: true, // Stripe Connect
           credentialsWorking: algoraLinked,
           payoutSetupPossible: algoraStripe,
-          providerPolicyAcceptable: hasPermissionRef,
+          providerPolicyAcceptable: hasValidWrittenPermission,
           sourceProductionGrade: true,
         };
 
         const blockers: string[] = [];
-        if (!hasPermissionRef) blockers.push('ALGORA_DOCUMENTED_PERMISSION_REF is unset (policy freeze).');
+        if (isDocUrl) {
+          blockers.push('POLICY_BLOCKED: Documentation URLs do not establish prior written consent for automated bot access per Algora Terms of Service.');
+        } else if (!hasValidWrittenPermission) {
+          if (isExpired) {
+            blockers.push('POLICY_BLOCKED: Algora written automation authorization has expired.');
+          } else {
+            blockers.push('POLICY_BLOCKED: Algora Terms of Service explicitly prohibit automated access without prior written provider consent (ALGORA_AUTOMATION_AUTHORIZATION missing).');
+          }
+        }
         if (!algoraLinked) blockers.push('ALGORA_ACCOUNT_LINKED is not true.');
         if (!algoraAuth) blockers.push('ALGORA_AUTOMATION_AUTHORIZED is not true.');
         if (!algoraStripe) blockers.push('ALGORA_STRIPE_EXTERNALLY_VERIFIED is not true.');

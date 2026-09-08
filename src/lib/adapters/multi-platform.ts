@@ -259,8 +259,9 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
       seenUrls: Set<string>
     ): Promise<void> {
       try {
-        const url = 'https://app.opire.dev/api/bounties?status=open&limit=20';
-        const response = await SafeHttpClient.safeFetch(url, {
+        // Opire official public rewards endpoint
+        const primaryUrl = 'https://api.opire.dev/rewards';
+        let response = await SafeHttpClient.safeFetch(primaryUrl, {
           timeoutMs: 10000,
           headers: {
             'User-Agent': 'ResilientPasteur-MultiPlatform/1.0',
@@ -268,16 +269,33 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
           },
         });
 
+        // Fallback endpoint if primary is unreachable
+        if (!response.ok) {
+          const fallbackUrl = 'https://app.opire.dev/api/bounties?status=open&limit=20';
+          response = await SafeHttpClient.safeFetch(fallbackUrl, {
+            timeoutMs: 10000,
+            headers: {
+              'User-Agent': 'ResilientPasteur-MultiPlatform/1.0',
+              Accept: 'application/json',
+            },
+          });
+        }
+
         if (response.ok && response.text) {
           const data = JSON.parse(response.text);
-          const bounties = data.data || data.bounties || data.items || [];
+          const bounties = Array.isArray(data) ? data : (data.data || data.bounties || data.items || []);
 
           for (const bounty of bounties) {
-            const issueUrl = bounty.issue_url || bounty.url || '';
+            const issueUrl = bounty.url || bounty.issue_url || '';
             if (!issueUrl || seenUrls.has(issueUrl)) continue;
             seenUrls.add(issueUrl);
 
-            const amount = parseFloat(bounty.amount || bounty.price || '0');
+            let amount = 0;
+            if (bounty.pendingPrice && typeof bounty.pendingPrice.value === 'number') {
+              amount = bounty.pendingPrice.value / 100;
+            } else {
+              amount = parseFloat(bounty.amount || bounty.price || '0');
+            }
             // P0-6: Authoritative reward >= $20 floor
             if (amount < 20) continue;
 
