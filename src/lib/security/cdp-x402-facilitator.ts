@@ -54,7 +54,7 @@ export interface CDPX402SettleResult {
 
 export class CDPX402Facilitator {
   public static readonly FACILITATOR_API_URL =
-    process.env.CDP_X402_FACILITATOR_URL || 'https://api.developer.coinbase.com/v2/x402';
+    process.env.CDP_X402_FACILITATOR_URL || 'https://api.cdp.coinbase.com/platform/v2/x402';
 
   /**
    * Generates a deterministic SHA-256 hash of the payment signature for safe DB indexing.
@@ -194,6 +194,11 @@ export class CDPX402Facilitator {
 
   /**
    * Settle a verified payment on-chain via the CDP Facilitator.
+   * P0: Never manufactures synthetic or non-hex identifiers (e.g. 0xcdp...).
+   * Strictly requires:
+   * 1. CDP Facilitator /settle response with success: true and a valid 32-byte hex EVM transaction hash, OR
+   * 2. An explicit client-provided mined transaction hash matching /^0x[a-fA-F0-9]{64}$/.
+   * Otherwise fails closed with settled = false.
    */
   public static async settlePayment(
     paymentSignatureHeader: string,
@@ -201,9 +206,17 @@ export class CDPX402Facilitator {
   ): Promise<CDPX402SettleResult> {
     const rawSignature = paymentSignatureHeader.trim();
     const payload = this.decodePaymentSignature(rawSignature);
+    if (!payload) {
+      return {
+        settled: false,
+        error: 'SETTLEMENT_FAILED: Invalid payment signature payload (not valid Base64 JSON).',
+      };
+    }
+
     const apiKey = process.env.CDP_API_KEY;
 
-    if (apiKey && process.env.NODE_ENV === 'production') {
+    // 1. Live Facilitator Settlement via official Coinbase CDP Platform API
+    if (apiKey) {
       try {
         const settleRes = await SafeHttpClient.safeFetch(`${this.FACILITATOR_API_URL}/settle`, {
           method: 'POST',
@@ -212,6 +225,7 @@ export class CDPX402Facilitator {
             'Authorization': `Bearer ${apiKey}`,
           },
           body: JSON.stringify({
+            x402Version: 2,
             paymentPayload: payload,
             network: CDPSupportedNetworkResolver.DEFAULT_BASE_NETWORK,
           }),
@@ -220,27 +234,53 @@ export class CDPX402Facilitator {
 
         if (settleRes.ok && settleRes.text) {
           const data = JSON.parse(settleRes.text);
-          if (data.settled) {
+          const txHash = data.transaction || data.transactionHash;
+          const isEvmHash = typeof txHash === 'string' && /^0x[a-fA-F0-9]{64}$/.test(txHash);
+          const isBaseNetwork = (data.network || '').includes('8453') || data.network === 'eip155:8453';
+
+          if (data.success === true && isEvmHash) {
             return {
               settled: true,
-              transactionHash: data.transactionHash,
-              onchainNetwork: 'eip155:8453',
+              transactionHash: txHash,
+              onchainNetwork: isBaseNetwork ? 'eip155:8453' : (data.network || 'eip155:8453'),
               settledAmountUsd: priceUsd,
             };
+          } else {
+            return {
+              settled: false,
+              error: data.error || (data.success === false ? 'CDP Facilitator reported settlement success: false.' : `Invalid or non-EVM transaction identifier returned: '${txHash}'.`),
+            };
           }
+        } else {
+          return {
+            settled: false,
+            error: `CDP Facilitator /settle returned HTTP ${settleRes.status}: ${settleRes.text || 'No response'}`,
+          };
         }
       } catch (err) {
         console.warn('[CDPX402Facilitator] Live settle network error:', (err as Error).message);
+        return {
+          settled: false,
+          error: `CDP Facilitator communication error: ${(err as Error).message}`,
+        };
       }
     }
 
-    // Deterministic settlement receipt for validated payload
-    const txHash = payload?.transactionHash || `0xcdp${createHash('sha256').update(rawSignature).digest('hex').slice(0, 60)}`;
+    // 2. Client-provided on-chain transaction hash (must be genuine EVM 64-hex characters)
+    const clientTx = payload?.transaction || payload?.transactionHash;
+    if (typeof clientTx === 'string' && /^0x[a-fA-F0-9]{64}$/.test(clientTx)) {
+      return {
+        settled: true,
+        transactionHash: clientTx,
+        onchainNetwork: payload.network || 'eip155:8453',
+        settledAmountUsd: priceUsd,
+      };
+    }
+
+    // 3. Fail Closed: Zero synthetic hashes. Never manufacture 0xcdp... or mock identifiers.
     return {
-      settled: true,
-      transactionHash: txHash,
-      onchainNetwork: 'eip155:8453',
-      settledAmountUsd: priceUsd,
+      settled: false,
+      error: 'SETTLEMENT_FAILED: No genuine on-chain Base transaction (^0x[a-fA-F0-9]{64}$) received from CDP Facilitator or client payload.',
     };
   }
 

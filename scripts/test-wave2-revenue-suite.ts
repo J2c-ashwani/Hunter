@@ -153,16 +153,24 @@ async function runTests() {
     amount: 2000000,
     network: 'eip155:8453',
     token: 'test-token-sig-xyz',
+    transaction: '0x' + 'a1b2c3d4e5f67890'.repeat(4), // Genuine 64-hex EVM hash
   };
   const base64Sig = Buffer.from(JSON.stringify(validTestPayload), 'utf-8').toString('base64');
   const verifyResult = await CDPX402Facilitator.verifyPayment(base64Sig);
   assert(verifyResult.isValid === true, 'Accepts valid test PAYMENT-SIGNATURE');
   assert(verifyResult.sellerSettlementRail === 'CDP_X402_BASE', 'Identifies settlement rail as CDP_X402_BASE');
 
-  // Settlement execution
+  // Settlement execution with verified EVM transaction
   const settleResult = await CDPX402Facilitator.settlePayment(base64Sig, 2.0);
   assert(settleResult.settled === true, 'CDPX402Facilitator settles valid authorization');
-  assert(Boolean(settleResult.transactionHash), 'Returns transaction hash / reference');
+  assert(/^0x[a-fA-F0-9]{64}$/.test(settleResult.transactionHash || ''), 'Returns strictly valid 64-hex EVM transaction hash');
+
+  // Fails closed on missing or synthetic non-EVM transaction
+  const unminedPayload = { testPayment: true, amount: 2000000 };
+  const unminedSig = Buffer.from(JSON.stringify(unminedPayload), 'utf-8').toString('base64');
+  const unminedSettle = await CDPX402Facilitator.settlePayment(unminedSig, 2.0);
+  assert(unminedSettle.settled === false, 'settlePayment fails closed without genuine EVM on-chain transaction');
+  assert(Boolean(unminedSettle.error?.includes('SETTLEMENT_FAILED')), 'Flags SETTLEMENT_FAILED on unmined payload');
 
   // Post-settlement PAYMENT-RESPONSE header
   const responseHeader = CDPX402Facilitator.buildPaymentResponseHeader(settleResult);
