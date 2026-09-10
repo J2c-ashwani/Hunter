@@ -120,12 +120,13 @@ export async function POST(req: NextRequest) {
       targetPrUrl || '',
       settlement.settlementReference || '',
       execution.result,
+      settlement.sellerSettlementRail || 'STRIPE',
       requiredPriceUsd
     );
 
     // 7. Record to Financial Ledger
     const isCanary = paymentSignature.includes('test') || paymentSignature.includes('sim') || paymentSignature.includes('canary');
-    const isStripe = verification.sellerSettlementRail === 'STRIPE_EXPRESS';
+    const isStripe = verification.sellerSettlementRail === 'STRIPE';
     const db = getDb();
     await db.execute(
       `INSERT INTO financial_ledger (

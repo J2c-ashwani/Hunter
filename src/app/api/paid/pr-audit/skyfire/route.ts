@@ -131,7 +131,7 @@ export async function POST(req: NextRequest) {
         );
       }
       auditResult = execution.result;
-      computeCost = execution.economics?.computeCostUsd || 0.0;
+      computeCost = execution.economics?.estimatedComputeCostUsd || execution.computeBudgetUsd || 0.0;
     }
 
     // 4. Charge Token via official Skyfire Charge Token API

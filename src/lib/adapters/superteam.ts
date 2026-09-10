@@ -16,6 +16,7 @@
  */
 
 import { BaseSourceAdapter, SourceCandidate, ClaimExecutionResult } from './base';
+import { OpportunityCategory } from '@/types';
 import { SuperteamClient, SuperteamListingItem, SuperteamListingDetail } from './superteam-client';
 import { OpportunityAdmissionGate } from '../engine/opportunity-admission-gate';
 import { Opportunity } from '@/types';
@@ -44,7 +45,7 @@ export const SUPERTEAM_RISK_WEIGHTS = SUPERTEAM_REVENUE_PRIORITY_WEIGHTS; // bac
 export class SuperteamEarnAdapter extends BaseSourceAdapter {
   readonly id = 'superteam-earn';
   readonly name = 'Superteam Earn Agent Network';
-  readonly category = 'BOUNTY' as const;
+  readonly category: OpportunityCategory = 'BOUNTY_SECURITY';
   readonly sourceDomain = 'superteam.fun';
   readonly defaultRateLimitPerMinute = 30;
 
@@ -139,7 +140,7 @@ export class SuperteamEarnAdapter extends BaseSourceAdapter {
             sourceUrl: `https://superteam.fun/earn/listing/${detail.slug}`,
             sourceDomain: 'superteam.fun',
             sourceType: 'API',
-            category: 'BOUNTY',
+            category: 'BOUNTY_SECURITY',
             rawText: detail.description || detail.title,
             claimedRewardAmount: reward,
             rewardCurrency: currency,
@@ -205,14 +206,15 @@ export class SuperteamEarnAdapter extends BaseSourceAdapter {
 
     try {
       // Resolve authoritative external listing ID / slug
-      const targetListingId = (opp as any).provider_bounty_id || (opp as any).external_id || opp.id;
-      const slugMatch = opp.source_url ? opp.source_url.split('/listing/')[1] : null;
+      const targetListingId = opp.providerBountyId || (opp as any).provider_bounty_id || (opp as any).external_id || opp.id;
+      const url = opp.sourceUrl || (opp as any).source_url || '';
+      const slugMatch = url ? url.split('/listing/')[1] : null;
       const slugOrId = slugMatch || targetListingId;
 
       // 1. Pre-Submission Live Re-Verification Gate (Operational requirement)
       const preCheck = await SuperteamClient.verifyListingBeforeSubmission(
         slugOrId,
-        opp.reward_amount ? Number(opp.reward_amount) : undefined,
+        opp.rewardAmount ? Number(opp.rewardAmount) : undefined,
         undefined,
         opp.id
       );
@@ -224,7 +226,7 @@ export class SuperteamEarnAdapter extends BaseSourceAdapter {
         };
       }
 
-      const submissionLink = opp.source_url;
+      const submissionLink = opp.sourceUrl || (opp as any).source_url || '';
       const technicalSummary = `Autonomous solution delivered for ${opp.title}. Verified by automated test suite.`;
       const telegramHandle = process.env.SUPERTEAM_OPERATOR_TELEGRAM || undefined;
 

@@ -222,7 +222,7 @@ export class AlgoraFundedIssueAdapter extends BaseSourceAdapter {
                 const repoOwner = item.task?.repo_owner;
                 const repoName = item.task?.repo_name;
                 const issueNumber = String(item.task?.number);
-                const bountyAmount = Number(item.amount || 0);
+                const bountyAmount = Number((item as any).reward?.amount || (item as any).amount || 0);
 
                 if (!repoOwner || !repoName || !issueNumber) continue;
 

@@ -43,6 +43,7 @@ export interface SourceCandidate {
   paymentRiskWeight?: number;
   revenuePriorityWeight?: number;
   revenuePriorityScore?: number;
+  payerPayoutProbability?: number;
 }
 
 export interface ClaimExecutionResult {

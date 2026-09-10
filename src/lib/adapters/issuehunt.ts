@@ -11,12 +11,12 @@
 
 import { BaseSourceAdapter, SourceCandidate, ClaimExecutionResult } from './base';
 import { SourceCertificationGate } from '../engine/source-certification-gate';
-import { Opportunity } from '@/types';
+import { Opportunity, OpportunityCategory } from '@/types';
 
 export class IssueHuntAdapter extends BaseSourceAdapter {
   readonly id = 'issuehunt-funded';
   readonly name = 'IssueHunt Funded Issues (Watchlist)';
-  readonly category = 'BOUNTY' as const;
+  readonly category: OpportunityCategory = 'BOUNTY_SECURITY';
   readonly sourceDomain = 'issuehunt.io';
   readonly defaultRateLimitPerMinute = 10;
 
