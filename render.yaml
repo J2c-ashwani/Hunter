@@ -22,7 +22,7 @@ services:
       - key: DB_SSL
         value: "true"
       - key: AI_MODEL_NAME
-        value: gemini-2.0-flash
+        value: gemini-3.6-flash
       - key: PAYPAL_ENVIRONMENT
         value: live
       - key: LOG_LEVEL

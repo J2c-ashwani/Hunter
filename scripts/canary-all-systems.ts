@@ -164,7 +164,7 @@ export async function runAllSystemsCanary() {
   console.log('  ┌───────────────────────┬──────────────────────┬──────────────────────┬─────────────┐');
   console.log('  │ Rail / Subsystem      │ Technical Transport  │ Account / Payout     │ Status      │');
   console.log('  ├───────────────────────┼──────────────────────┼──────────────────────┼─────────────┤');
-  console.log(`  │ Algora (TRPC/SDK)     │ ${(algoraResult?.transport?.transportReady ? 'CERTIFIED (Official)' : 'FAILED').padEnd(20)} │ ${(algoraResult?.payoutCheck?.receivable ? 'STRIPE_ONBOARDED' : 'UNVERIFIED').padEnd(20)} │ POLICY_HOLD │`);
+  console.log(`  │ Algora (TRPC/SDK)     │ ${(algoraResult?.transport?.transportReady ? 'CERTIFIED (Official)' : 'FAILED').padEnd(20)} │ ${(algoraResult?.payoutCheck?.receivable ? 'STRIPE_ONBOARDED' : 'UNVERIFIED').padEnd(20)} │ ${(algoraResult?.isFullyOperational ? 'ACTIVE     ' : 'POLICY_HOLD')} │`);
   console.log(`  │ Opire (Rewards API)   │ ${(opireResult?.apiReachable ? 'CERTIFIED (Official)' : 'FAILED').padEnd(20)} │ ${(opireResult?.payoutCheck?.receivable ? 'STRIPE_ONBOARDED' : 'UNVERIFIED').padEnd(20)} │ ACTIVE      │`);
   console.log(`  │ Superteam (Earn API)  │ ${(superteamResult?.systemReady ? 'CERTIFIED (Official)' : 'FAILED').padEnd(20)} │ ${'SOL_USDC_ONCHAIN'.padEnd(20)} │ ACTIVE      │`);
   console.log(`  │ x402 (CDP / Base)     │ ${(x402Result?.destinationVerified ? 'CERTIFIED (HTTP 402)' : 'FAILED').padEnd(20)} │ ${'BASE_USDC_ONCHAIN'.padEnd(20)} │ NOT_PROVEN  │`);
@@ -172,7 +172,7 @@ export async function runAllSystemsCanary() {
   console.log('  └───────────────────────┴──────────────────────┴──────────────────────┴─────────────┘\n');
 
   console.log('  ► LIVE INVENTORY & OPPORTUNITY SUPPLY:');
-  console.log(`    • Algora Bounties Discovered   : ${algoraResult?.liveCandidatesCount ?? 0} (Execution halted by written consent policy)`);
+  console.log(`    • Algora Bounties Discovered   : ${algoraResult?.liveCandidatesCount ?? 0} ${algoraResult?.isFullyOperational ? '(Fully unblocked)' : '(Execution halted by written consent policy)'}`);
   console.log(`    • Opire Rewards Discovered     : ${opireResult?.totalRewardsDiscovered ?? 0} (${opireResult?.executableRewardsCount ?? 0} uncontested >=$20)`);
   console.log(`    • Superteam Listings Returned  : ${superteamResult?.listingsCount ?? 0} (${superteamResult?.executableCount ?? 0} executable with future deadline)`);
   console.log(`    • x402 Public Endpoint         : DEPLOYED (/api/paid/pr-audit/x402)`);
