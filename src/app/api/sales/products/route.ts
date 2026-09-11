@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
   try {
     const db = getDb();
     const products = await db.query('SELECT * FROM sales_products ORDER BY created_at ASC');
-    const facts = await db.query('SELECT * FROM sales_product_knowledge ORDER BY created_at DESC LIMIT 100');
+    const facts = await db.query('SELECT * FROM sales_product_knowledge ORDER BY crawled_at DESC LIMIT 100');
 
     return NextResponse.json({ products: products || [], facts: facts || [] });
   } catch (error: any) {

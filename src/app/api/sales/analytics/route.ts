@@ -26,9 +26,9 @@ export async function GET(req: NextRequest) {
     // Derived Revenue summary
     const revenueSummary = await db.queryOne(`
       SELECT 
-        COALESCE(SUM(amount_usd), 0) as gross_revenue,
-        COALESCE(SUM(fee_usd), 0) as fees,
-        COALESCE(SUM(net_usd), 0) as net_revenue
+        COALESCE(SUM(amount), 0) as gross_revenue,
+        COALESCE(SUM(fees), 0) as fees,
+        COALESCE(SUM(net_amount), 0) as net_revenue
       FROM sales_revenue_events 
       WHERE event_type = 'CONFIRMED_REVENUE'
     `);
@@ -42,9 +42,10 @@ export async function GET(req: NextRequest) {
 
     // Recent events
     const recentEvents = await db.query(`
-      SELECT * FROM sales_revenue_events 
-      ORDER BY timestamp DESC 
-      LIMIT 5
+      SELECT id, order_id, product_id, provider, event_type, amount, fees, net_amount, currency, created_at, created_at as timestamp 
+      FROM sales_revenue_events 
+      ORDER BY created_at DESC 
+      LIMIT 10
     `);
 
     return NextResponse.json({
