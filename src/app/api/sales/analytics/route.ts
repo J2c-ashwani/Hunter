@@ -34,11 +34,16 @@ export async function GET(req: NextRequest) {
     `);
 
     // Cost (Stub for AI cost)
-    const costSummary = await db.queryOne(`
-      SELECT COALESCE(SUM(cost_usd), 0) as ai_cost 
-      FROM sales_ai_operations_log 
-      WHERE DATE(timestamp) = ?
-    `, [today]) || { ai_cost: 0 };
+    let costSummary = { ai_cost: 0 };
+    try {
+      costSummary = await db.queryOne(`
+        SELECT COALESCE(SUM(cost_usd), 0) as ai_cost 
+        FROM sales_ai_operations_log 
+        WHERE DATE(timestamp) = ?
+      `, [today]) || { ai_cost: 0 };
+    } catch {
+      // Table may not be initialized yet
+    }
 
     // Recent events
     const recentEvents = await db.query(`
