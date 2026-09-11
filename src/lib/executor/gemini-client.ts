@@ -9,8 +9,11 @@
  * 4. Supports model escalation: gemini-2.5-flash → gemini-2.5-pro.
  */
 
+import { ModelRouter, ModelTier } from './model-router';
+
 export interface GeminiRequestOptions {
-  model?: 'gemini-3.6-flash' | 'gemini-2.5-flash' | 'gemini-2.5-pro' | 'gemini-3.1-pro-preview' | string;
+  model?: 'gemini-3.8-flash' | 'gemini-3.7-flash' | 'gemini-3.6-flash' | 'gemini-3.1-pro-preview' | string;
+  tier?: ModelTier;
   maxOutputTokens?: number;
   temperature?: number;
   timeoutMs?: number;
@@ -78,7 +81,7 @@ export class GeminiClient {
     options: GeminiRequestOptions = {}
   ): Promise<GeminiResponse> {
     const startTime = Date.now();
-    const model = options.model || 'gemini-3.6-flash';
+    const model = options.model || 'gemini-3.8-flash';
     const maxOutputTokens = options.maxOutputTokens || 8192;
     const temperature = options.temperature ?? 0.2;
     const timeoutMs = options.timeoutMs || 120000;
@@ -161,9 +164,9 @@ export class GeminiClient {
       }
     }
 
-    // Gemini API multi-model pool with automatic fallback
-    const primaryModel = model.startsWith('gemini') ? model : 'gemini-3.5-flash-lite';
-    const candidateModels = [...new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash'])];
+    // Dynamic multi-model candidate pool via ModelRouter
+    const candidateModels = ModelRouter.getCandidateModels(options.tier, model);
+    const primaryModel = candidateModels[0] || 'gemini-3.8-flash';
 
     const body = JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
@@ -199,7 +202,7 @@ export class GeminiClient {
         });
 
         // Fast retry for 429 / 503 on current model before falling back
-        if ((res.status === 429 || res.status === 503)) {
+        if (res.status === 429 || res.status === 503) {
           const waitSec = res.status === 429 ? 10 : 5;
           console.log(`[GeminiClient] Model ${currentModel} returned ${res.status}. Waiting ${waitSec}s...`);
           await new Promise((r) => setTimeout(r, waitSec * 1000));
@@ -216,6 +219,7 @@ export class GeminiClient {
         if (!res.ok) {
           lastErrorText = await res.text();
           console.warn(`[GeminiClient] Model ${currentModel} failed with HTTP ${res.status}. Trying next candidate model...`);
+          ModelRouter.recordFailure(currentModel, lastErrorText, res.status);
           continue; // Try next candidate model in pool
         }
 
@@ -232,12 +236,10 @@ export class GeminiClient {
           ? (usage.totalTokenCount || 0) - promptTokens
           : 0;
 
-        // Calculate cost
-        const inputCost = (promptTokens / 1_000_000) * (this.COST_PER_1M_INPUT[currentModel] || 0.10);
-        const outputCost = (completionTokens / 1_000_000) * (this.COST_PER_1M_OUTPUT[currentModel] || 0.40);
-        const estimatedCostUsd = Number((inputCost + outputCost).toFixed(6));
-
+        // Calculate cost using ModelRouter pricing table
+        const estimatedCostUsd = ModelRouter.calculateCost(currentModel, promptTokens, completionTokens);
         this.cumulativeCostUsd += estimatedCostUsd;
+        ModelRouter.recordSuccess(currentModel);
 
         return {
           success: true,
@@ -251,6 +253,7 @@ export class GeminiClient {
       } catch (err: any) {
         lastErrorText = err.message;
         console.warn(`[GeminiClient] Model ${currentModel} threw error: ${err.message}. Trying next model...`);
+        ModelRouter.recordFailure(currentModel, err.message);
         continue;
       }
     }

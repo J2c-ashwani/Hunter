@@ -108,21 +108,21 @@ describe('AI Code Solver (The Brain)', () => {
   });
 
   describe('3. Model Selection & Escalation', () => {
-    it('uses gemini-3.5-flash-lite for high-throughput solving without 429 quota exhaustion', () => {
+    it('uses gemini-3.8-flash for high-performance solving on attempts 1 and 2', () => {
       const m1 = (AICodeSolver as any).selectModel(1, 100);
       const m2 = (AICodeSolver as any).selectModel(2, 100);
-      expect(m1).toBe('gemini-3.5-flash-lite');
-      expect(m2).toBe('gemini-3.5-flash-lite');
+      expect(m1).toBe('gemini-3.8-flash');
+      expect(m2).toBe('gemini-3.8-flash');
     });
 
-    it('uses stable gemini-3.5-flash-lite on attempt 3 to avoid 429 quota limits', () => {
+    it('escalates to gemini-3.1-pro-preview on attempt 3 for high-value bounties (>= $40)', () => {
       const m3High = (AICodeSolver as any).selectModel(3, 50);
-      expect(m3High).toBe('gemini-3.5-flash-lite');
+      expect(m3High).toBe('gemini-3.1-pro-preview');
     });
 
-    it('stays on gemini-3.5-flash-lite on attempt 3 for cheap bounties (< $40)', () => {
+    it('stays on gemini-3.8-flash on attempt 3 for cheap bounties (< $40)', () => {
       const m3Low = (AICodeSolver as any).selectModel(3, 20);
-      expect(m3Low).toBe('gemini-3.5-flash-lite');
+      expect(m3Low).toBe('gemini-3.8-flash');
     });
 
     it('scales AI budget dynamically based on bounty reward amount', () => {

@@ -88,7 +88,9 @@ export class TestRunner {
     workspaceDir: string,
     testCommand: { cmd: string; args: string[] },
     baselineFailures: string[],
-    regressionTestCommand?: { cmd: string; args: string[] }
+    regressionTestCommand?: { cmd: string; args: string[] },
+    typecheckCommand?: { cmd: string; args: string[] },
+    buildCommand?: { cmd: string; args: string[] }
   ): Promise<DeltaTestReport> {
     const startTime = Date.now();
 
@@ -118,12 +120,39 @@ export class TestRunner {
       );
       regressionTestPassed = regResult.exitCode === 0;
     } else {
-      // If zero new regressions were introduced compared to baseline, mark as passed
       regressionTestPassed = newRegressions.length === 0;
     }
 
+    // 4. CI Parity: Execute typecheckCommand if present
+    let typecheckPassed = true;
+    let typecheckError: string | undefined;
+    if (typecheckCommand) {
+      const typeResult = await SandboxManager.execute(typecheckCommand.cmd, typecheckCommand.args, {
+        cwd: workspaceDir,
+        timeoutMs: 120000,
+      });
+      if (typeResult.exitCode !== 0) {
+        typecheckPassed = false;
+        typecheckError = `${typeResult.stdout}\n${typeResult.stderr}`.trim();
+      }
+    }
+
+    // 5. CI Parity: Execute buildCommand if present
+    let buildPassed = true;
+    let buildError: string | undefined;
+    if (buildCommand) {
+      const bldResult = await SandboxManager.execute(buildCommand.cmd, buildCommand.args, {
+        cwd: workspaceDir,
+        timeoutMs: 180000,
+      });
+      if (bldResult.exitCode !== 0) {
+        buildPassed = false;
+        buildError = `${bldResult.stdout}\n${bldResult.stderr}`.trim();
+      }
+    }
+
     const durationMs = Date.now() - startTime;
-    const passed = newRegressions.length === 0 && regressionTestPassed;
+    const passed = newRegressions.length === 0 && regressionTestPassed && typecheckPassed && buildPassed;
 
     return {
       passed,
@@ -134,6 +163,10 @@ export class TestRunner {
       newRegressionsCount: newRegressions.length,
       newRegressions,
       regressionTestPassed,
+      typecheckPassed,
+      typecheckError,
+      buildPassed,
+      buildError,
       testExecutionDurationMs: durationMs,
       rawOutputSnippet: combinedOutput.slice(0, 2000),
     };

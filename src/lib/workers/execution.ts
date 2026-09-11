@@ -139,8 +139,9 @@ export class ExecutionWorker {
       return { success: false, mode, error: 'Opportunity has expired.' };
     }
 
-    // 8. Execute via FundedWorkExecutor for Bounties or via Source Adapter
-    const isBounty = opp.category === 'BOUNTY_SECURITY' || ['algora.io', 'github.com', 'polar.sh', 'opire.dev'].includes(opp.source_domain);
+    // 8. Execute via FundedWorkExecutor for GitHub Issue Bounties or via Source Adapter (Superteam/etc.)
+    const isGithubBounty = opp.source_domain !== 'superteam.fun' && 
+      (opp.category === 'BOUNTY_SECURITY' || ['algora.io', 'github.com', 'polar.sh', 'opire.dev'].includes(opp.source_domain));
     const claimId = existingClaim?.id || `claim-${randomUUID().slice(0, 8)}`; // internal_claim_id
 
     try {
@@ -153,7 +154,7 @@ export class ExecutionWorker {
         ON CONFLICT (idempotency_key) DO UPDATE SET execution_status = 'EXECUTING', executed_at = ?, error_message = NULL
       `, [claimId, opp.id, ownerId, idempotencyKey, mode, now, now]);
 
-      if (isBounty) {
+      if (isGithubBounty) {
         const executorRes = await FundedWorkExecutor.executeBounty({
           opportunityId: opp.id,
           forcedMode: mode,

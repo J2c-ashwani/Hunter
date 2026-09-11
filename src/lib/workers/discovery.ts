@@ -26,18 +26,14 @@ import { OwnerProfile, Opportunity, PriorityTier, UrgencyLevel, PayoutMethodType
 import { randomUUID } from 'crypto';
 
 export class DiscoveryWorker {
+  // Active payable revenue sources only (FTC, free-tier rebates, microtasks, generic CVEs segregated to intelligence/cost savings)
   private adapters = [
     new SuperteamEarnAdapter(),
     new IssueHuntAdapter(),
     new MultiPlatformBountyAdapter(),
     new AlgoraFundedIssueAdapter(),
-    new SettlementAdapter(),
     new BountyAdapter(),
-    new RebateAdapter(),
-    new MicroTaskAdapter(),
     new CompetitionAdapter(),
-    new LiveSecurityBountyAdapter(),
-    new LiveSettlementPublicAdapter(),
   ];
 
   public async runDiscoveryCycle(): Promise<{

@@ -18,6 +18,8 @@
 import { BaseSourceAdapter, SourceCandidate, ClaimExecutionResult } from './base';
 import { OpportunityCategory } from '@/types';
 import { SuperteamClient, SuperteamListingItem, SuperteamListingDetail } from './superteam-client';
+import { SuperteamContractParser } from './superteam-contract-parser';
+import { SuperteamDeliverableRouter } from './superteam-deliverable-router';
 import { OpportunityAdmissionGate } from '../engine/opportunity-admission-gate';
 import { Opportunity } from '@/types';
 
@@ -226,16 +228,40 @@ export class SuperteamEarnAdapter extends BaseSourceAdapter {
         };
       }
 
-      const submissionLink = opp.sourceUrl || (opp as any).source_url || '';
-      const technicalSummary = `Autonomous solution delivered for ${opp.title}. Verified by automated test suite.`;
-      const telegramHandle = process.env.SUPERTEAM_OPERATOR_TELEGRAM || undefined;
+      // 2. Parse Listing Deliverable Contract (P0-3)
+      const listingDetail = preCheck.listing || await SuperteamClient.getListingDetails(slugOrId);
+      const contract = SuperteamContractParser.parseContract(listingDetail);
 
-      // 2. Submit autonomous work (or update if previously submitted)
+      if (!contract.isAutonomousExecutable) {
+        return {
+          success: false,
+          errorMessage: `Deliverable contract is not autonomous-executable: ${contract.rejectionReason}`,
+        };
+      }
+
+      // 3. Build Genuine Production Deliverable via Deliverable Router & Quality Gate
+      const telegramHandle = process.env.SUPERTEAM_OPERATOR_TELEGRAM || undefined;
+      const deliverable = await SuperteamDeliverableRouter.buildDeliverable(
+        listingDetail,
+        contract,
+        telegramHandle
+      );
+
+      if (!deliverable.success) {
+        return {
+          success: false,
+          errorMessage: `Deliverable creation failed: ${deliverable.error}`,
+        };
+      }
+
+      // 4. Submit verified deliverable with full metadata
       const result = await SuperteamClient.submitWork({
         listingId: targetListingId,
-        link: submissionLink,
-        otherInfo: technicalSummary,
-        telegram: telegramHandle,
+        link: deliverable.deliverableUrl,
+        otherInfo: deliverable.technicalSummary,
+        eligibilityAnswers: deliverable.eligibilityAnswers,
+        ask: deliverable.ask,
+        telegram: deliverable.telegram,
       });
 
       return {

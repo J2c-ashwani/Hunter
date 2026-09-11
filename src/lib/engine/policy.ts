@@ -32,9 +32,11 @@ export class HardPolicyEngine {
   /**
    * Checks if a repository name or URL belongs to a known honeypot or evaluation fixture.
    */
-  public static isHoneypotOrFixture(repoOrUrl: string): boolean {
+  public static isHoneypotOrFixture(repoOrUrl: any): boolean {
     if (!repoOrUrl) return false;
-    const cleaned = repoOrUrl.replace(/^https?:\/\/github\.com\//i, '').trim();
+    const str = typeof repoOrUrl === 'string' ? repoOrUrl : (repoOrUrl?.url || repoOrUrl?.name || repoOrUrl?.full_name || '');
+    if (!str) return false;
+    const cleaned = str.replace(/^https?:\/\/github\.com\//i, '').trim();
     const parts = cleaned.split('/');
     const repoFullName = parts.slice(0, 2).join('/');
     const lower = cleaned.toLowerCase();

@@ -394,6 +394,10 @@ export interface DeltaTestReport {
   regressionTestPassed: boolean;
   testExecutionDurationMs: number;
   rawOutputSnippet?: string;
+  typecheckPassed?: boolean;
+  typecheckError?: string;
+  buildPassed?: boolean;
+  buildError?: string;
 }
 
 export interface DiffAuditReport {

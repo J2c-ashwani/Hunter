@@ -165,14 +165,17 @@ export class AICodeSolver {
         }
       }
 
-      // Run tests to verify patch
+      // Run delta tests with full CI parity (tests + typecheck + build)
       const testResult = await TestRunner.runDeltaTests(
         workspaceDir,
         repoAnalysis.testCommand,
-        [] // baseline failures are handled by caller
+        [], // baseline failures are handled by caller
+        undefined,
+        repoAnalysis.typecheckCommand,
+        repoAnalysis.buildCommand
       );
 
-      if (testResult.passed || testResult.newRegressionsCount === 0) {
+      if (testResult.passed) {
         return {
           success: true,
           patches,
@@ -182,8 +185,19 @@ export class AICodeSolver {
         };
       }
 
-      // Tests failed — prepare feedback for repair
-      lastError = `Tests failed after patch (attempt ${attempt}):\n${(testResult.rawOutputSnippet || '').slice(0, 3000)}`;
+      // Prepare feedback for repair with compiler and build diagnostics
+      const errParts: string[] = [];
+      if (!testResult.typecheckPassed && testResult.typecheckError) {
+        errParts.push(`TypeScript / Compiler Error (MUST BE FIXED):\n${testResult.typecheckError.slice(0, 2500)}`);
+      }
+      if (!testResult.buildPassed && testResult.buildError) {
+        errParts.push(`Build Error (MUST BE FIXED):\n${testResult.buildError.slice(0, 2500)}`);
+      }
+      if (testResult.newRegressionsCount > 0) {
+        errParts.push(`Unit / Regression Tests Failed:\n${(testResult.rawOutputSnippet || '').slice(0, 2500)}`);
+      }
+
+      lastError = errParts.join('\n\n') || `Tests failed after patch (attempt ${attempt}):\n${(testResult.rawOutputSnippet || '').slice(0, 2500)}`;
 
       // Revert patches before next attempt
       await this.revertPatches(workspaceDir, patches);
@@ -414,8 +428,10 @@ ${fileSection}
     attempt: number,
     bountyUsd: number
   ): string {
-    // Default to high-throughput, quota-available gemini-3.5-flash-lite
-    return 'gemini-3.5-flash-lite';
+    if (attempt >= 3 && bountyUsd >= 40) {
+      return 'gemini-3.1-pro-preview';
+    }
+    return 'gemini-3.8-flash';
   }
 
   /**

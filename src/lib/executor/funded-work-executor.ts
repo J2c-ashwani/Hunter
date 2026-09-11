@@ -24,6 +24,8 @@ import { ScoringEngine } from '../engine/scoring';
 import { LifecycleTelemetryEngine } from '../engine/telemetry';
 import { PreSolveGate } from '../engine/pre-solve-gate';
 import { AcceptanceCriteriaGate } from '../engine/acceptance-criteria-gate';
+import { RevenueTruthGate } from '../engine/revenue-truth-gate';
+import { DeliverableQualityGate } from '../engine/deliverable-quality-gate';
 import { Opportunity, PullRequestProof } from '@/types';
 
 export interface ExecutorRunOptions {
@@ -113,6 +115,35 @@ export class FundedWorkExecutor {
           success: false,
           stageReached: 'HONEYPOT_CHECK',
           error: `Rejected: Repository is a known honeypot, benchmark, or practice sandbox: ${opp.source_url}`,
+          durationMs: Date.now() - startTime,
+        };
+      }
+
+      // 3.7 Revenue Truth & Repository Validity Gate (P0-4)
+      const truthCheck = await RevenueTruthGate.evaluate({
+        id: opp.id,
+        title: opp.title,
+        sourceUrl: opp.source_url || '',
+        sourceDomain: opp.source_domain || '',
+        rewardAmount: Number(opp.reward_amount) || 0,
+        rewardCurrency: opp.reward_currency || 'USD',
+        description: opp.description || opp.status_reason || '',
+        fundingClass,
+        providerBountyId: opp.provider_bounty_id,
+        githubToken: process.env.GITHUB_TOKEN,
+      });
+
+      if (!truthCheck.solverAllowed) {
+        await db.execute("UPDATE opportunities SET status = ?, status_reason = ?, updated_at = ? WHERE id = ?", [
+          truthCheck.classification,
+          `Revenue Truth Gate rejected: ${truthCheck.reason}`,
+          now,
+          opp.id,
+        ]);
+        return {
+          success: false,
+          stageReached: 'REVENUE_TRUTH_GATE',
+          error: `Revenue Truth Gate: ${truthCheck.reason}`,
           durationMs: Date.now() - startTime,
         };
       }
@@ -397,23 +428,32 @@ export class FundedWorkExecutor {
       // 12. Transition Status -> TESTING
       await db.execute("UPDATE opportunities SET status = 'TESTING', updated_at = ? WHERE id = ?", [now, opp.id]);
 
-      // 13. Run Delta Tests (0 new regressions + regression test pass)
+      // 13. Run Delta Tests (0 new regressions + regression test pass + CI parity typecheck/build)
       const deltaReport = await TestRunner.runDeltaTests(
         workspaceDir,
         repoAnalysis.testCommand,
-        baseline.baselineFailures
+        baseline.baselineFailures,
+        undefined,
+        repoAnalysis.typecheckCommand,
+        repoAnalysis.buildCommand
       );
 
       if (!deltaReport.passed) {
+        const failureReason = !deltaReport.typecheckPassed
+          ? `CI Parity Type-Check failed: ${deltaReport.typecheckError?.slice(0, 300)}`
+          : !deltaReport.buildPassed
+          ? `CI Parity Build failed: ${deltaReport.buildError?.slice(0, 300)}`
+          : `Delta tests failed: ${deltaReport.newRegressionsCount} new regressions introduced.`;
+
         await db.execute("UPDATE opportunities SET status = 'EXECUTION_FAILED', status_reason = ?, updated_at = ? WHERE id = ?", [
-          `Delta tests failed: ${deltaReport.newRegressionsCount} new regressions introduced.`,
+          failureReason,
           now,
           opp.id,
         ]);
         return {
           success: false,
           stageReached: 'TESTING',
-          error: `Delta test validation failed: ${deltaReport.newRegressionsCount} regressions.`,
+          error: `CI Parity validation failed: ${failureReason}`,
           durationMs: Date.now() - startTime,
         };
       }
@@ -505,6 +545,36 @@ export class FundedWorkExecutor {
         }
         console.log(`[ACCEPTANCE CRITERIA GATE] ✓ All required acceptance criteria verified: ${postSolveProof.satisfiedCriteria.join(', ')}`);
       }
+
+      // 15.7 DELIVERABLE QUALITY GATE & INDEPENDENT CRITIC (P1-1)
+      const qualityGateResult = await DeliverableQualityGate.evaluate({
+        opportunityId: opp.id,
+        taskTitle: opp.title,
+        taskDescription: opp.description || opp.status_reason || '',
+        sourceUrl: opp.source_url || '',
+        gitDiffText: diffAudit.diffText || '',
+        modifiedFiles: diffAudit.filesModified || [],
+        testReport: deltaReport,
+        bountyUsd: Number(opp.reward_amount) || 0,
+        skipCritic: false,
+      });
+
+      if (!qualityGateResult.passed) {
+        const blockerSummary = qualityGateResult.blockers.join('; ');
+        console.warn(`[DELIVERABLE QUALITY GATE] BLOCKED PR creation for ${opp.id}: ${blockerSummary}`);
+        await db.execute("UPDATE opportunities SET status = 'EXECUTION_FAILED', status_reason = ?, updated_at = ? WHERE id = ?", [
+          `Deliverable Quality Gate rejected: ${blockerSummary}`,
+          now,
+          opp.id,
+        ]);
+        return {
+          success: false,
+          stageReached: 'DELIVERABLE_QUALITY_GATE',
+          error: blockerSummary,
+          durationMs: Date.now() - startTime,
+        };
+      }
+      console.log(`[DELIVERABLE QUALITY GATE] ✓ Quality gate passed (Critic Score: ${qualityGateResult.criticScore || 'N/A'})`);
 
       // 16. Transition Status -> PUSHING
       await db.execute("UPDATE opportunities SET status = 'PUSHING', updated_at = ? WHERE id = ?", [now, opp.id]);
