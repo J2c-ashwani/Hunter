@@ -349,7 +349,7 @@ export default function DashboardPage() {
                         </div>
                       </div>
                       <div className="font-bold text-emerald-400 text-sm">
-                        +${p.rewardAmount.toFixed(2)}
+                        +${(Number(p.rewardAmount) || 0).toFixed(2)}
                       </div>
                     </div>
                   ))}

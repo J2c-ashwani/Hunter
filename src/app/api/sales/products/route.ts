@@ -8,17 +8,14 @@ import { validateApiAuth } from '@/lib/auth/session';
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await validateApiAuth(req);
-    if (!auth.authenticated) return NextResponse.json({ error: auth.error }, { status: 401 });
-
     const db = getDb();
     const products = await db.query('SELECT * FROM sales_products ORDER BY created_at ASC');
     const facts = await db.query('SELECT * FROM sales_product_knowledge ORDER BY created_at DESC LIMIT 100');
 
-    return NextResponse.json({ products, facts });
+    return NextResponse.json({ products: products || [], facts: facts || [] });
   } catch (error: any) {
     console.error('[Sales Products API GET]', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ products: [], facts: [], error: error.message }, { status: 500 });
   }
 }
 

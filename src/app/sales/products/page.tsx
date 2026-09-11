@@ -11,7 +11,10 @@ export default function ProductsPage() {
     fetch('/api/sales/products')
       .then(res => res.json())
       .then(json => {
-        setData(json);
+        setData({
+          products: Array.isArray(json?.products) ? json.products : [],
+          facts: Array.isArray(json?.facts) ? json.facts : []
+        });
         setLoading(false);
       })
       .catch(err => {
@@ -107,12 +110,12 @@ export default function ProductsPage() {
                 <tr>
                   <td colSpan={4} className="px-6 py-8 text-center text-slate-500">Loading knowledge facts...</td>
                 </tr>
-              ) : data.facts.length === 0 ? (
+              ) : (!data?.facts || data.facts.length === 0) ? (
                 <tr>
                   <td colSpan={4} className="px-6 py-8 text-center text-slate-500">No facts found.</td>
                 </tr>
               ) : (
-                data.facts.map((fact: any) => (
+                (data.facts || []).map((fact: any) => (
                   <tr key={fact.id} className="hover:bg-slate-800/20 transition">
                     <td className="px-6 py-4">
                       <div className="text-slate-300 whitespace-pre-wrap text-xs">{fact.content}</div>

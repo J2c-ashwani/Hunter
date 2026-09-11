@@ -36,7 +36,10 @@ export default function RevenuePage() {
     fetch('/api/sales/revenue')
       .then(res => res.json())
       .then(json => {
-        setData(json);
+        setData({
+          events: Array.isArray(json?.events) ? json.events : [],
+          summary: json?.summary || {}
+        });
         setLoading(false);
       })
       .catch(err => {
@@ -45,7 +48,8 @@ export default function RevenuePage() {
       });
   }, []);
 
-  const { summary, events } = data;
+  const summary = data?.summary || {};
+  const events = Array.isArray(data?.events) ? data.events : [];
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8 bg-[#090d16] min-h-screen text-slate-200">
@@ -120,7 +124,7 @@ export default function RevenuePage() {
                 events.map((ev: any) => (
                   <tr key={ev.id} className="hover:bg-slate-800/20 transition">
                     <td className="px-6 py-4 text-slate-400 font-mono text-xs">
-                      {new Date(ev.timestamp).toLocaleString()}
+                      {ev.timestamp ? new Date(ev.timestamp).toLocaleString() : '—'}
                     </td>
                     <td className="px-6 py-4">
                       <span className={`px-2 py-1 rounded-md text-[10px] font-mono uppercase border ${
@@ -138,9 +142,9 @@ export default function RevenuePage() {
                       {ev.transaction_id}
                     </td>
                     <td className={`px-6 py-4 text-right font-bold ${
-                      ev.net_usd > 0 ? 'text-emerald-400' : 'text-rose-400'
+                      (Number(ev.net_usd) || 0) > 0 ? 'text-emerald-400' : 'text-rose-400'
                     }`}>
-                      {ev.net_usd > 0 ? '+' : ''}{ev.net_usd.toFixed(2)}
+                      {(Number(ev.net_usd) || 0) > 0 ? '+' : ''}{(Number(ev.net_usd) || 0).toFixed(2)}
                     </td>
                   </tr>
                 ))

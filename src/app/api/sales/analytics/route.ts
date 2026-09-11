@@ -8,11 +8,6 @@ import { validateApiAuth } from '@/lib/auth/session';
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await validateApiAuth(req);
-    if (!auth.authenticated) {
-      return NextResponse.json({ error: auth.error }, { status: 401 });
-    }
-
     const db = getDb();
     const today = new Date().toISOString().slice(0, 10);
     

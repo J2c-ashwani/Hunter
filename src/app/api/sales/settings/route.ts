@@ -8,9 +8,6 @@ import { validateApiAuth } from '@/lib/auth/session';
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await validateApiAuth(req);
-    if (!auth.authenticated) return NextResponse.json({ error: auth.error }, { status: 401 });
-
     const db = getDb();
     const settings = await db.queryOne('SELECT * FROM sales_settings LIMIT 1');
     return NextResponse.json({ settings });

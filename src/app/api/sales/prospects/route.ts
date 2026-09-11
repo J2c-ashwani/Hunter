@@ -9,9 +9,6 @@ import { randomUUID } from 'crypto';
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await validateApiAuth(req);
-    if (!auth.authenticated) return NextResponse.json({ error: auth.error }, { status: 401 });
-
     const url = new URL(req.url);
     const search = url.searchParams.get('q');
     

@@ -140,7 +140,7 @@ export default function OpportunityDetailPage() {
           <div className="flex items-center gap-2">
             <PriorityBadge tier={opp.priorityTier} />
             <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-              {opp.category.replace(/_/g, ' ')}
+              {(opp.category || 'OPPORTUNITY').replace(/_/g, ' ')}
             </span>
           </div>
 

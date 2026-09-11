@@ -32,7 +32,7 @@ export function OpportunityCard({
           <div className="flex items-center gap-2 flex-wrap">
             <PriorityBadge tier={opp.priorityTier} />
             <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-              {opp.category.replace(/_/g, ' ')}
+              {(opp.category || 'OPPORTUNITY').replace(/_/g, ' ')}
             </span>
           </div>
 
@@ -57,7 +57,7 @@ export function OpportunityCard({
           <div>
             <div className="text-[10px] text-slate-500 uppercase">Reward</div>
             <div className="font-bold text-emerald-400 text-sm">
-              ${opp.rewardAmount.toFixed(2)}
+              ${(Number(opp.rewardAmount) || 0).toFixed(2)}
             </div>
           </div>
 
@@ -65,16 +65,16 @@ export function OpportunityCard({
             <div className="text-[10px] text-slate-500 uppercase">Time</div>
             <div className="text-slate-300 flex items-center gap-1">
               <Clock className="w-3 h-3 text-slate-500" />
-              {opp.estimatedTimeSeconds < 60
-                ? `${opp.estimatedTimeSeconds}s`
-                : `${(opp.estimatedTimeSeconds / 60).toFixed(1)}m`}
+              {(Number(opp.estimatedTimeSeconds) || 0) < 60
+                ? `${Number(opp.estimatedTimeSeconds) || 0}s`
+                : `${((Number(opp.estimatedTimeSeconds) || 0) / 60).toFixed(1)}m`}
             </div>
           </div>
 
           <div>
             <div className="text-[10px] text-slate-500 uppercase">Rate</div>
             <div className="font-bold text-cyan-300">
-              ${opp.moneyPerMinute.toFixed(2)}/m
+              ${(Number(opp.moneyPerMinute) || 0).toFixed(2)}/m
             </div>
           </div>
         </div>

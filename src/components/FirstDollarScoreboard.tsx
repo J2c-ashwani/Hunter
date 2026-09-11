@@ -12,7 +12,7 @@ import {
   AlertCircle,
   Coins
 } from 'lucide-react';
-import { FirstDollarScoreboardData } from '@/app/api/first-dollar/route';
+import type { FirstDollarScoreboardData } from '@/app/api/first-dollar/route';
 
 interface Props {
   data: FirstDollarScoreboardData | null;
@@ -64,7 +64,7 @@ export function FirstDollarScoreboard({ data, loading }: Props) {
               Only Primary KPI: Realized Cash
             </div>
             <div className="text-2xl font-black font-mono text-emerald-400">
-              ${sb.realizedCashUsd.toFixed(2)} USD
+              ${(Number(sb.realizedCashUsd) || 0).toFixed(2)} USD
             </div>
           </div>
         </div>
@@ -177,7 +177,7 @@ export function FirstDollarScoreboard({ data, loading }: Props) {
             8. Payouts Confirmed
           </div>
           <div className="text-xl font-bold font-mono text-emerald-400 mt-2">
-            ${sb.payoutsConfirmedUsd.toFixed(2)}
+            ${(Number(sb.payoutsConfirmedUsd) || 0).toFixed(2)}
           </div>
           <div className="text-[9px] text-slate-400 mt-1">Verified on rail</div>
         </div>
@@ -192,7 +192,7 @@ export function FirstDollarScoreboard({ data, loading }: Props) {
           </span>
         </div>
         <div className="font-mono text-emerald-400 font-bold shrink-0">
-          BANK_RECEIVED: ${sb.bankReceivedUsd.toFixed(2)} USD
+          BANK_RECEIVED: ${(Number(sb.bankReceivedUsd) || 0).toFixed(2)} USD
         </div>
       </div>
     </div>

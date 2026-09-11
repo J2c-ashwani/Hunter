@@ -10,7 +10,7 @@ interface StatusBadgeProps {
 export function StatusBadge({ status, className = '' }: StatusBadgeProps) {
   let badgeStyle = 'bg-slate-800 text-slate-300 border-slate-700';
   let Icon = Clock;
-  let label = status.replace(/_/g, ' ');
+  let label = (status || 'UNKNOWN').replace(/_/g, ' ');
 
   switch (status) {
     case 'RESEARCH_DISCOVERED':
