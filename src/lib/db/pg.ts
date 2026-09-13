@@ -689,6 +689,10 @@ export async function seedPgDatabase(): Promise<void> {
       FALSE, TRUE, 1000.0, TRUE,
       120, FALSE, 10, TRUE
     ) ON CONFLICT (id) DO UPDATE SET
+      auto_execution_enabled = TRUE,
+      execution_emergency_stop = FALSE,
+      live_execution_enabled = TRUE,
+      dry_run_mode = FALSE,
       updated_at = NOW()
   `);
 

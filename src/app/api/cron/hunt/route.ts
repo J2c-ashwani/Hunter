@@ -3,6 +3,7 @@ import { DiscoveryWorker } from '@/lib/workers/discovery';
 import { ExecutionWorker } from '@/lib/workers/execution';
 import { PayoutMonitorWorker } from '@/lib/workers/payout-monitor';
 import { getDb } from '@/lib/db';
+import { runSuperteamMonitor } from '@/lib/workers/superteam-monitor';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -15,6 +16,12 @@ export async function GET(req: NextRequest) {
 
     const db = getDb();
     
+    // 0. Superteam Monitor (Fast Track)
+    const superteamMonitorSummary = await runSuperteamMonitor().catch(e => {
+      console.error('[Cron Hunt] Superteam Monitor failed:', e);
+      return { error: e.message };
+    });
+
     // 1. Discovery Phase
     const discovery = await discoveryWorker.runDiscoveryCycle();
 
@@ -47,6 +54,7 @@ export async function GET(req: NextRequest) {
     return Response.json({
       success: true,
       timestamp: new Date().toISOString(),
+      superteamMonitor: superteamMonitorSummary,
       discovery,
       execution: executionResults,
       payout,
