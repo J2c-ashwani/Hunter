@@ -11,6 +11,7 @@ import { MicroTaskAdapter } from '../adapters/microtask';
 import { CompetitionAdapter } from '../adapters/competition';
 import { LiveSecurityBountyAdapter, LiveSettlementPublicAdapter } from '../adapters/live-sources';
 import { AlgoraFundedIssueAdapter } from '../adapters/algora';
+import { AlgoraMoneyIndexAdapter } from '../adapters/algora-money-index';
 import { MultiPlatformBountyAdapter } from '../adapters/multi-platform';
 import { SuperteamEarnAdapter } from '../adapters/superteam';
 import { IssueHuntAdapter } from '../adapters/issuehunt';
@@ -31,6 +32,7 @@ export class DiscoveryWorker {
     new SuperteamEarnAdapter(),
     new IssueHuntAdapter(),
     new MultiPlatformBountyAdapter(),
+    new AlgoraMoneyIndexAdapter(),
     new AlgoraFundedIssueAdapter(),
     new BountyAdapter(),
     new CompetitionAdapter(),
