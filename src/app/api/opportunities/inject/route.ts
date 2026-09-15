@@ -7,6 +7,8 @@ import { PayoutRailGate } from '@/lib/engine/payout-rail-gate';
 import { ClaimProtocolGate } from '@/lib/engine/claim-protocol-gate';
 import { randomUUID } from 'crypto';
 
+import { validateApiAuth } from '@/lib/auth/session';
+
 // In-memory rate limiting
 const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 const MAX_INJECTIONS = 10;
@@ -14,11 +16,10 @@ const rateLimitMap = new Map<string, number[]>();
 
 export async function POST(req: NextRequest) {
   try {
-    // 1. Auth check
-    const authHeader = req.headers.get('Authorization');
-    const adminApiKey = process.env.ADMIN_API_KEY || process.env.OWNER_API_KEY || process.env.INTERNAL_WORKER_SECRET;
-    if (!adminApiKey || authHeader !== `Bearer ${adminApiKey}`) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    // 1. Auth check via zero-trust session/key guard
+    const auth = validateApiAuth(req, { allowWorkerSecret: true });
+    if (!auth.authenticated) {
+      return NextResponse.json({ error: auth.error || 'Unauthorized' }, { status: 401 });
     }
 
     // Rate Limiting
