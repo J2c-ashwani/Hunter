@@ -76,8 +76,8 @@ export async function POST(req: NextRequest) {
     const commentsData = commentsRes.ok ? await commentsRes.json() : [];
     
     // Identify bounty provider & parse regexAmount
-    let sourceDomain = 'github.com';
-    let regexAmount = 0;
+    let sourceDomain = body.provider || body.sourceDomain || 'github.com';
+    let regexAmount = Number(body.rewardAmount) || 0;
     let fullText = issueData.body || '';
 
     // Check comments for providers
@@ -94,10 +94,24 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // If still github.com, check if algora or opire is mentioned in fullText
+    if (sourceDomain === 'github.com') {
+      if (fullText.toLowerCase().includes('algora')) {
+        sourceDomain = 'algora.io';
+      } else if (fullText.toLowerCase().includes('opire')) {
+        sourceDomain = 'opire.dev';
+      } else {
+        // As a fallback for injected issues, probe Algora console directly
+        sourceDomain = 'algora.io';
+      }
+    }
+
     // Attempt to find dollar amount as fallback for regexAmount
-    const amountMatch = fullText.match(/\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)/);
-    if (amountMatch) {
-      regexAmount = parseFloat(amountMatch[1].replace(/,/g, ''));
+    if (regexAmount <= 0) {
+      const amountMatch = fullText.match(/\$(\d+(?:,\d{3})*(?:\.\d{1,2})?)/);
+      if (amountMatch) {
+        regexAmount = parseFloat(amountMatch[1].replace(/,/g, ''));
+      }
     }
 
     // C. Provider-native reward verification
