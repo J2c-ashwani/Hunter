@@ -11,11 +11,12 @@ export function middleware(req: NextRequest) {
   // Allow all read-only GET requests so dashboard metrics, opportunities, and claims render live in real-time
   if (req.method === 'GET') return NextResponse.next();
 
-  // Allow health probe, cron, webhooks, and auth endpoints without credentials
+  // Allow health probe, cron, webhooks, auth, and public machine-payable service endpoints (/api/paid/) without credentials
   if (pathname === '/api/health') return NextResponse.next();
   if (pathname.startsWith('/api/auth/')) return NextResponse.next();
   if (pathname.startsWith('/api/cron/')) return NextResponse.next();
   if (pathname.startsWith('/api/sales/webhooks/')) return NextResponse.next();
+  if (pathname.startsWith('/api/paid/')) return NextResponse.next();
   
   // For mutating requests (POST, PUT, DELETE, PATCH), require auth credentials
   if (pathname.startsWith('/api/')) {
