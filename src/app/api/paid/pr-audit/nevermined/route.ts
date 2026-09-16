@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
             currency: 'USD',
             paymentHeader: 'payment-signature',
             planId: process.env.NEVERMINED_PR_AUDIT_PLAN_ID || 'did:nv:plan-hunter-pr-audit-v1',
-            settlementRail: 'STRIPE_EXPRESS',
+            settlementRail: process.env.NEVERMINED_SETTLEMENT_RAIL || 'STABLECOIN',
             discoveryManifest: `${req.nextUrl.origin}/nevermined.md`,
           },
         },
