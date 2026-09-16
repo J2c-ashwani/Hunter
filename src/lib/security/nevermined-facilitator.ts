@@ -51,7 +51,7 @@ export class NeverminedFacilitator {
   private static readonly FACILITATOR_API_URL =
     process.env.NEVERMINED_FACILITATOR_URL || 'https://api.nevermined.app';
   private static readonly PLAN_ID =
-    process.env.NEVERMINED_PR_AUDIT_PLAN_ID || 'did:nv:plan-hunter-pr-audit-v1';
+    process.env.NEVERMINED_PR_AUDIT_PLAN_ID || '28551663341393960731440360311939355580627820356344114890725292429670103912068';
 
   /**
    * In-memory Idempotency Cache (L1 speed buffer)
