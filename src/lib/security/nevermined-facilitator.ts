@@ -215,7 +215,7 @@ export class NeverminedFacilitator {
         : 'OTHER_VERIFIED_RAIL';
 
     // If live API key is present, verify against facilitator endpoint
-    if (apiKey && apiKey.startsWith('nvm_')) {
+    if (apiKey && (apiKey.startsWith('nvm_') || apiKey.startsWith('live:') || apiKey.startsWith('sandbox:') || apiKey.length > 20)) {
       try {
         const response = await fetch(`${this.FACILITATOR_API_URL}/api/v1/payments/verify`, {
           method: 'POST',
@@ -304,7 +304,7 @@ export class NeverminedFacilitator {
         ? 'STRIPE'
         : 'OTHER_VERIFIED_RAIL';
 
-    if (apiKey && apiKey.startsWith('nvm_')) {
+    if (apiKey && (apiKey.startsWith('nvm_') || apiKey.startsWith('live:') || apiKey.startsWith('sandbox:') || apiKey.length > 20)) {
       try {
         const response = await fetch(`${this.FACILITATOR_API_URL}/api/v1/payments/settle`, {
           method: 'POST',
