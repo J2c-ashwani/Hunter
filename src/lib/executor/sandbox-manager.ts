@@ -134,6 +134,9 @@ export class SandboxManager {
       CI: 'true',
       LANG: 'en_US.UTF-8',
       LC_ALL: 'en_US.UTF-8',
+      COREPACK_ENABLE_STRICT: '0',
+      COREPACK_ENABLE_AUTO_PIN: '0',
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
     };
 
     // Copy only non-sensitive standard variables

@@ -339,6 +339,21 @@ export class FundedWorkExecutor {
         };
       }
 
+      // 7.5 Install Dependencies before Baseline Tests / Solving
+      if (repoAnalysis.installCommand) {
+        console.log(`[INSTALL] Installing dependencies: ${repoAnalysis.installCommand.cmd} ${repoAnalysis.installCommand.args.join(' ')}...`);
+        const installResult = await SandboxManager.execute(
+          repoAnalysis.installCommand.cmd,
+          repoAnalysis.installCommand.args,
+          { cwd: workspaceDir, timeoutMs: 180000 }
+        );
+        if (installResult.exitCode !== 0) {
+          console.warn(`[INSTALL] Note: install exited with code ${installResult.exitCode}: ${(installResult.stderr || installResult.stdout || '').slice(0, 300)}`);
+        } else {
+          console.log(`[INSTALL] ✓ Dependencies installed successfully.`);
+        }
+      }
+
       // 8. Run Baseline Tests
       const baseline = await TestRunner.runBaseline(workspaceDir, repoAnalysis.testCommand);
 
@@ -384,7 +399,8 @@ export class FundedWorkExecutor {
           issueContext,
           workspaceDir,
           repoAnalysis,
-          Number(opp.reward_amount) || 0
+          Number(opp.reward_amount) || 0,
+          baseline.baselineFailures
         );
         if (!solveResult.success) {
           await LifecycleTelemetryEngine.recordSolverComplete({

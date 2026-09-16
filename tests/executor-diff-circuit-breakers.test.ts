@@ -54,14 +54,25 @@ describe('Diff Safety & Circuit Breaker Tests', () => {
     expect(report.circuitBreakerReason).toContain('secret leakage');
   });
 
-  it('should reject changes that exceed the 250 line limit', async () => {
-    const bigFileContent = Array.from({ length: 300 }, (_, i) => `line ${i}`).join('\n');
-    fs.writeFileSync(path.join(testWorkspace, 'main.ts'), bigFileContent);
-    const report = await DiffSafetyAuditor.auditDiff(testWorkspace);
+  it('should trigger compaction at 250 production lines and reject when exceeding 350 line ceiling', async () => {
+    // 250 lines: within HIGH_RISK budget (201-350), passes but triggers compaction
+    const mediumContent = Array.from({ length: 250 }, (_, i) => `line ${i}`).join('\n');
+    fs.writeFileSync(path.join(testWorkspace, 'main.ts'), mediumContent);
+    const mediumReport = await DiffSafetyAuditor.auditDiff(testWorkspace);
 
-    expect(report.passed).toBe(false);
-    expect(report.circuitBreakerTripped).toBe(true);
-    expect(report.circuitBreakerReason).toContain('Diff exceeds line limit');
+    expect(mediumReport.passed).toBe(true);
+    expect(mediumReport.compactionRequired).toBe(true);
+    expect(mediumReport.riskTier).toBe('HIGH_RISK');
+
+    // 400 lines: exceeds hard ceiling of 350 lines, trips circuit breaker
+    const excessiveContent = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n');
+    fs.writeFileSync(path.join(testWorkspace, 'main.ts'), excessiveContent);
+    const excessiveReport = await DiffSafetyAuditor.auditDiff(testWorkspace);
+
+    expect(excessiveReport.passed).toBe(false);
+    expect(excessiveReport.circuitBreakerTripped).toBe(true);
+    expect(excessiveReport.riskTier).toBe('FAIL_CLOSED');
+    expect(excessiveReport.circuitBreakerReason).toContain('Diff exceeds maximum production line limit');
   });
 
   it('should reject changes that contain dummy assertions like expect(true).toBe(true)', async () => {

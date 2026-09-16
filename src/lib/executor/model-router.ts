@@ -26,6 +26,13 @@ export interface ModelHealthState {
 
 export type ModelTier = 'coding' | 'critic' | 'fast';
 
+export interface ModelErrorClassification {
+  action: 'BACKOFF' | 'DISABLE_MODEL' | 'FATAL_AUTH' | 'CIRCUIT_BREAKER' | 'RETRY';
+  retryAfterMs?: number;
+  status?: number;
+  reason: string;
+}
+
 export class ModelRouter {
   // Production pricing table (as of Sept 2026 introductory & GA rates)
   public static readonly PRICING: Record<string, ModelPricing> = {
@@ -33,19 +40,22 @@ export class ModelRouter {
     'gemini-3.7-flash': { inputPer1M: 0.75, outputPer1M: 3.75 },
     'gemini-3.6-flash': { inputPer1M: 0.15, outputPer1M: 0.60 },
     'gemini-3.5-flash': { inputPer1M: 0.15, outputPer1M: 0.60 },
+    'gemini-3.5-flash-lite': { inputPer1M: 0.075, outputPer1M: 0.30 },
+    'gemini-3.1-flash-lite': { inputPer1M: 0.075, outputPer1M: 0.30 },
     'gemini-3.1-pro-preview': { inputPer1M: 1.25, outputPer1M: 10.00 },
   };
 
-  // Primary model tiers
+  // Primary model tiers (CEO & CTO P0-5 alignment)
   private static readonly CODING_TIER = [
     'gemini-3.8-flash',
     'gemini-3.7-flash',
     'gemini-3.6-flash',
-    'gemini-3.5-flash',
+    'gemini-2.5-flash',
   ];
 
   private static readonly CRITIC_TIER = [
     'gemini-3.1-pro-preview',
+    'gemini-2.5-pro',
     'gemini-3.8-flash',
     'gemini-3.7-flash',
   ];
@@ -103,7 +113,55 @@ export class ModelRouter {
   }
 
   /**
-   * Records an execution failure. Trips circuit breaker if threshold exceeded.
+   * Classifies an execution or API error into actionable router behavior (P0-5).
+   */
+  public static classifyError(error: Error | string | any, status?: number): ModelErrorClassification {
+    const msg = (typeof error === 'string' ? error : (error?.message || String(error))).toLowerCase();
+    const effectiveStatus = status || (typeof error?.status === 'number' ? error.status : undefined);
+
+    if (effectiveStatus === 429 || msg.includes('429') || msg.includes('resourceexhausted') || msg.includes('quota exceeded') || msg.includes('rate limit')) {
+      return {
+        action: 'BACKOFF',
+        status: 429,
+        retryAfterMs: 65000,
+        reason: 'QUOTA_EXCEEDED_RATE_LIMIT',
+      };
+    }
+
+    if (effectiveStatus === 404 || msg.includes('404') || msg.includes('not found') || msg.includes('decommissioned')) {
+      return {
+        action: 'DISABLE_MODEL',
+        status: 404,
+        reason: 'MODEL_NOT_FOUND_OR_DEPRECATED',
+      };
+    }
+
+    if (effectiveStatus === 401 || effectiveStatus === 403 || msg.includes('401') || msg.includes('403') || msg.includes('unauthenticated') || msg.includes('permission_denied') || msg.includes('invalid api key')) {
+      return {
+        action: 'FATAL_AUTH',
+        status: effectiveStatus || 401,
+        reason: 'FATAL_AUTHENTICATION_ERROR',
+      };
+    }
+
+    if (effectiveStatus === 500 || effectiveStatus === 503 || msg.includes('500') || msg.includes('503') || msg.includes('unavailable') || msg.includes('deadline_exceeded') || msg.includes('internal error')) {
+      return {
+        action: 'CIRCUIT_BREAKER',
+        status: effectiveStatus || 503,
+        retryAfterMs: 180000,
+        reason: 'TRANSIENT_SERVER_ERROR',
+      };
+    }
+
+    return {
+      action: 'RETRY',
+      retryAfterMs: 5000,
+      reason: 'TRANSIENT_UNKNOWN_ERROR',
+    };
+  }
+
+  /**
+   * Records an execution failure with classified error semantics (P0-5).
    */
   public static recordFailure(model: string, errorMsg: string, status?: number): void {
     const state = this.healthRegistry.get(model) || {
@@ -116,11 +174,28 @@ export class ModelRouter {
     state.lastError = errorMsg;
     state.lastChecked = Date.now();
 
-    // Fast trip on fatal errors (404 model removed, 403 denied) or 2+ consecutive rate limits
-    if (status === 404 || status === 403 || state.consecutiveFailures >= 2) {
+    const classification = this.classifyError(errorMsg, status);
+
+    if (classification.action === 'DISABLE_MODEL') {
+      // Decommissioned or unknown model: permanently disable for process lifetime
+      state.healthy = false;
+      state.circuitBreakerUntil = Date.now() + 24 * 60 * 60 * 1000;
+      console.warn(`[ModelRouter] Model ${model} returned 404 (Not Found / Decommissioned). Disabled permanently.`);
+    } else if (classification.action === 'FATAL_AUTH') {
+      // Authentication or permission fatal error
+      state.healthy = false;
+      state.circuitBreakerUntil = Date.now() + 60 * 60 * 1000;
+      console.error(`[ModelRouter] FATAL AUTH ERROR for ${model} (${classification.status}): ${errorMsg.slice(0, 150)}`);
+    } else if (classification.action === 'BACKOFF') {
+      // Quota / Rate-limit window: backoff for 65 seconds
+      state.healthy = false;
+      state.circuitBreakerUntil = Date.now() + (classification.retryAfterMs || 65000);
+      console.warn(`[ModelRouter] Quota rate limit (429) for ${model}. Backing off for 65s.`);
+    } else if (state.consecutiveFailures >= 2 || classification.action === 'CIRCUIT_BREAKER') {
+      // 5xx or transient errors: trip for 3 minutes
       state.healthy = false;
       state.circuitBreakerUntil = Date.now() + this.CIRCUIT_BREAKER_COOLDOWN_MS;
-      console.warn(`[ModelRouter] Circuit breaker TRIPPED for ${model} (${state.consecutiveFailures} failures, status ${status}). Bypassing for 3m.`);
+      console.warn(`[ModelRouter] Circuit breaker TRIPPED for ${model} (${state.consecutiveFailures} consecutive failures). Bypassing for 3m.`);
     }
 
     this.healthRegistry.set(model, state);

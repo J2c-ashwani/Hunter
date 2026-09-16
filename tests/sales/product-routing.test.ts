@@ -28,7 +28,7 @@ describe('Product Routing & Intent Scoring', () => {
 
     it('should boost score with conversation context', () => {
       const baseResult = scoreIntent('tell me about funding');
-      const boostedResult = scoreIntent('tell me about funding', { messageCount: 5 });
+      const boostedResult = scoreIntent('tell me about funding', { messageCount: 5, previousScore: baseResult.score });
       // Context boost: +5 per message, capped at +20
       expect(boostedResult.score).toBeGreaterThanOrEqual(baseResult.score);
     });

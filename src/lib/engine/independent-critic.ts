@@ -21,9 +21,18 @@ export interface CriticReviewInput {
   bountyUsd?: number;
 }
 
+export type FindingSeverity = 'BLOCKER' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO';
+
+export interface CriticFinding {
+  severity: FindingSeverity;
+  category: 'CORRECTNESS' | 'TESTING' | 'SECURITY' | 'STYLE' | 'COMPLETENESS';
+  description: string;
+}
+
 export interface CriticReviewResult {
   approved: boolean;
-  confidenceScore: number;
+  confidenceScore: number; // Telemetry score (0-100)
+  findings: CriticFinding[];
   criticalDefects: string[];
   suggestedFixes: string[];
   maintainerVerdict: 'MERGE_READY' | 'REVISE_REQUIRED' | 'REJECT';
@@ -67,10 +76,24 @@ AUDIT RULES:
 4. MOCKS in unit test files are acceptable, but mock implementations in production source files are UNACCEPTABLE.
 5. If the work is solid, complete, well-tested, and genuinely solves the problem, approve with MERGE_READY.
 
+Classify all findings into severities:
+- BLOCKER: Completely breaks build, deletes required assets, stubbed code, or active security flaw.
+- HIGH: Functional flaw that violates explicit task requirements or test regression.
+- MEDIUM: Minor edge case or sub-optimal code style that doesn't break requirements.
+- LOW: Nitpick or cosmetic suggestion.
+- INFO: Informational note.
+
 Respond with STRICT JSON in the following schema:
 {
   "approved": boolean,
-  "confidenceScore": number (0-100),
+  "confidenceScore": number,
+  "findings": [
+    {
+      "severity": "BLOCKER" | "HIGH" | "MEDIUM" | "LOW" | "INFO",
+      "category": "CORRECTNESS" | "TESTING" | "SECURITY" | "STYLE" | "COMPLETENESS",
+      "description": "string"
+    }
+  ],
   "criticalDefects": string[],
   "suggestedFixes": string[],
   "maintainerVerdict": "MERGE_READY" | "REVISE_REQUIRED" | "REJECT",
@@ -90,6 +113,13 @@ Respond with STRICT JSON in the following schema:
         return {
           approved: false,
           confidenceScore: 40,
+          findings: [
+            {
+              severity: 'HIGH',
+              category: 'CORRECTNESS',
+              description: `Critic model generation error: ${response.error}`,
+            },
+          ],
           criticalDefects: [`Critic model generation error: ${response.error}`],
           suggestedFixes: ['Retry review or inspect diff manually'],
           maintainerVerdict: 'REVISE_REQUIRED',
@@ -104,13 +134,23 @@ Respond with STRICT JSON in the following schema:
       if (rawJson.endsWith('```')) rawJson = rawJson.slice(0, -3);
 
       const parsed = JSON.parse(rawJson.trim()) as CriticReviewResult;
-      console.log(`[IndependentCritic] Verdict: ${parsed.maintainerVerdict} (Score: ${parsed.confidenceScore}, Defects: ${parsed.criticalDefects.length})`);
+      parsed.findings = Array.isArray(parsed.findings) ? parsed.findings : [];
+      parsed.criticalDefects = Array.isArray(parsed.criticalDefects) ? parsed.criticalDefects : [];
+      parsed.suggestedFixes = Array.isArray(parsed.suggestedFixes) ? parsed.suggestedFixes : [];
+      console.log(`[IndependentCritic] Verdict: ${parsed.maintainerVerdict} (Score: ${parsed.confidenceScore}, Findings: ${parsed.findings.length}, Defects: ${parsed.criticalDefects.length})`);
       return parsed;
     } catch (err: any) {
       console.error('[IndependentCritic] Parsing error:', err.message);
       return {
         approved: false,
         confidenceScore: 30,
+        findings: [
+          {
+            severity: 'HIGH',
+            category: 'CORRECTNESS',
+            description: `Failed to parse critic assessment: ${err.message}`,
+          },
+        ],
         criticalDefects: [`Failed to parse critic assessment: ${err.message}`],
         suggestedFixes: [],
         maintainerVerdict: 'REVISE_REQUIRED',

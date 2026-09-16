@@ -24,9 +24,13 @@ export class TestRunner {
       const trimmed = line.trim();
 
       // Jest / Vitest / Mocha patterns: ✕ testName or FAIL path/to/file
-      const jestFailMatch = trimmed.match(/^[✕×FAIL]+\s+([^\(\n]+)/);
+      const jestFailMatch = trimmed.match(/^[✕×FAIL]+\s+(.+)/);
       if (jestFailMatch) {
-        failures.push(jestFailMatch[1].trim());
+        const cleanName = jestFailMatch[1]
+          .replace(/\s+\d+(?:\.\d+)?(?:ms|s)$/, '')
+          .replace(/\s*\([^\)]*\)$/, '')
+          .trim();
+        failures.push(cleanName);
         continue;
       }
 
@@ -56,15 +60,43 @@ export class TestRunner {
   }
 
   /**
+   * Normalizes error text by stripping timestamps, millisecond timings, and ephemeral paths.
+   */
+  public static normalizeError(errorText: string): string {
+    return errorText
+      .replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?/g, '')
+      .replace(/\b\d+(?:\.\d+)?\s*(?:ms|s|m|µs)\b/g, '')
+      .replace(/\/(?:tmp|Users|home|var)\/[a-zA-Z0-9_.-]+/g, '<WORKSPACE_ROOT>')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * Hashes a normalized error string to produce a deterministic error fingerprint.
+   */
+  public static fingerprintError(errorText: string): string {
+    const normalized = this.normalizeError(errorText);
+    let hash = 0;
+    for (let i = 0; i < normalized.length; i++) {
+      hash = (hash << 5) - hash + normalized.charCodeAt(i);
+      hash |= 0;
+    }
+    return `fp_${Math.abs(hash).toString(16)}`;
+  }
+
+  /**
    * Runs the test suite on the unmodified baseline repository to record existing failures.
    */
   public static async runBaseline(
     workspaceDir: string,
-    testCommand: { cmd: string; args: string[] }
+    testCommand: { cmd: string; args: string[] },
+    buildCommand?: { cmd: string; args: string[] }
   ): Promise<{
     rawResult: SandboxExecutionResult;
     baselineFailures: string[];
     exitCode: number;
+    baselineBuildPassed?: boolean;
+    baselineBuildFingerprint?: string;
   }> {
     const rawResult = await SandboxManager.execute(testCommand.cmd, testCommand.args, {
       cwd: workspaceDir,
@@ -74,15 +106,31 @@ export class TestRunner {
     const combinedOutput = `${rawResult.stdout}\n${rawResult.stderr}`;
     const baselineFailures = this.extractFailedTestNames(combinedOutput);
 
+    let baselineBuildPassed: boolean | undefined;
+    let baselineBuildFingerprint: string | undefined;
+
+    if (buildCommand) {
+      const bldRes = await SandboxManager.execute(buildCommand.cmd, buildCommand.args, {
+        cwd: workspaceDir,
+        timeoutMs: 180000,
+      });
+      baselineBuildPassed = bldRes.exitCode === 0;
+      if (!baselineBuildPassed) {
+        baselineBuildFingerprint = this.fingerprintError(`${bldRes.stdout}\n${bldRes.stderr}`);
+      }
+    }
+
     return {
       rawResult,
       baselineFailures,
       exitCode: rawResult.exitCode,
+      baselineBuildPassed,
+      baselineBuildFingerprint,
     };
   }
 
   /**
-   * Runs post-patch test suite and evaluates delta regressions.
+   * Runs post-patch test suite and evaluates delta regressions against baseline fingerprints.
    */
   public static async runDeltaTests(
     workspaceDir: string,
@@ -90,7 +138,9 @@ export class TestRunner {
     baselineFailures: string[],
     regressionTestCommand?: { cmd: string; args: string[] },
     typecheckCommand?: { cmd: string; args: string[] },
-    buildCommand?: { cmd: string; args: string[] }
+    buildCommand?: { cmd: string; args: string[] },
+    baselineBuildPassed?: boolean,
+    baselineBuildFingerprint?: string
   ): Promise<DeltaTestReport> {
     const startTime = Date.now();
 
@@ -137,7 +187,7 @@ export class TestRunner {
       }
     }
 
-    // 5. CI Parity: Execute buildCommand if present
+    // 5. CI Parity: Execute buildCommand if present with error fingerprint comparison
     let buildPassed = true;
     let buildError: string | undefined;
     if (buildCommand) {
@@ -146,8 +196,18 @@ export class TestRunner {
         timeoutMs: 180000,
       });
       if (bldResult.exitCode !== 0) {
-        buildPassed = false;
-        buildError = `${bldResult.stdout}\n${bldResult.stderr}`.trim();
+        const outSnippet = `${bldResult.stdout}\n${bldResult.stderr}`;
+        const postPatchFingerprint = this.fingerprintError(outSnippet);
+
+        // Baseline-Delta Fingerprint Invariant:
+        // If baseline build failed with identical error fingerprint, treat as pre-existing failure
+        if (baselineBuildPassed === false && baselineBuildFingerprint === postPatchFingerprint) {
+          console.warn(`[TestRunner] Build failure matches baseline error fingerprint (${postPatchFingerprint}). Allowed as pre-existing upstream issue.`);
+          buildPassed = true;
+        } else {
+          buildPassed = false;
+          buildError = outSnippet.trim();
+        }
       }
     }
 
@@ -163,12 +223,12 @@ export class TestRunner {
       newRegressionsCount: newRegressions.length,
       newRegressions,
       regressionTestPassed,
+      testExecutionDurationMs: durationMs,
       typecheckPassed,
       typecheckError,
       buildPassed,
       buildError,
-      testExecutionDurationMs: durationMs,
-      rawOutputSnippet: combinedOutput.slice(0, 2000),
+      rawOutputSnippet: combinedOutput.slice(0, 3000),
     };
   }
 }

@@ -81,7 +81,7 @@ describe('PostPRWorker Lifecycle Orchestration', () => {
       INSERT OR REPLACE INTO opportunity_claims (
         id, opportunity_id, owner_id, idempotency_key, execution_mode, execution_status, executed_at, github_pr_url, github_pr_number, revision_count
       ) VALUES (
-        'claim-postpr-max', 'opp-postpr-max', 'owner', 'idem-postpr-max', 'LIVE', 'SUBMITTED', ?, 'https://github.com/test-org/test-repo/pull/22', 22, 3
+        'claim-postpr-max', 'opp-postpr-max', 'owner', 'idem-postpr-max', 'LIVE', 'SUBMITTED', ?, 'https://github.com/test-org/test-repo/pull/22', 22, 5
       )
     `, [now]);
 

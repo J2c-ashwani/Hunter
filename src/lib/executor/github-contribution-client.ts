@@ -99,9 +99,9 @@ export class GitHubContributionClient {
             error: `Failed to fork repository ${upstreamOwner}/${upstreamRepo}: ${forkCreateRes.text?.slice(0, 200)}`,
           };
         }
-        // Poll for fork readiness (up to 20 seconds)
+        // Poll for fork readiness (up to 60 seconds)
         let forkReady = false;
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0; i < 30; i++) {
           await new Promise((r) => setTimeout(r, 2000));
           const checkReady = await SafeHttpClient.safeFetch(`https://api.github.com/repos/${authUser}/${upstreamRepo}`, {
             headers,
@@ -114,7 +114,7 @@ export class GitHubContributionClient {
         if (!forkReady) {
           return {
             success: false,
-            error: `Fork of ${upstreamOwner}/${upstreamRepo} was created but did not become ready within 20s.`,
+            error: `Fork of ${upstreamOwner}/${upstreamRepo} was created but did not become ready within 60s.`,
           };
         }
       }

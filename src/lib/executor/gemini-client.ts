@@ -48,7 +48,7 @@ export class GeminiClient {
 
   // Free-tier pacing: enforce minimum interval between LLM calls to stay within 20 RPM free ceiling
   private static lastRequestTimestamp = 0;
-  private static readonly MIN_REQUEST_INTERVAL_MS = 4000;
+  private static readonly MIN_REQUEST_INTERVAL_MS = 6000; // 6s between calls to guarantee <= 10 RPM free tier safety
 
   // Cumulative cost tracker for the current process lifetime
   private static cumulativeCostUsd = 0;
@@ -201,10 +201,10 @@ export class GeminiClient {
           signal: controller.signal,
         });
 
-        // Fast retry for 429 / 503 on current model before falling back
+        // Fast retry for 429 (wait full minute bucket) / 503 on current model before falling back
         if (res.status === 429 || res.status === 503) {
-          const waitSec = res.status === 429 ? 10 : 5;
-          console.log(`[GeminiClient] Model ${currentModel} returned ${res.status}. Waiting ${waitSec}s...`);
+          const waitSec = res.status === 429 ? 65 : 10;
+          console.log(`[GeminiClient] Model ${currentModel} returned ${res.status}. Waiting ${waitSec}s for quota window to reset...`);
           await new Promise((r) => setTimeout(r, waitSec * 1000));
           this.lastRequestTimestamp = Date.now();
           res = await fetch(url, {
@@ -218,7 +218,7 @@ export class GeminiClient {
 
         if (!res.ok) {
           lastErrorText = await res.text();
-          console.warn(`[GeminiClient] Model ${currentModel} failed with HTTP ${res.status}. Trying next candidate model...`);
+          console.warn(`[GeminiClient] Model ${currentModel} failed with HTTP ${res.status}: ${lastErrorText.slice(0, 300)}. Trying next candidate model...`);
           ModelRouter.recordFailure(currentModel, lastErrorText, res.status);
           continue; // Try next candidate model in pool
         }

@@ -405,6 +405,12 @@ export interface DiffAuditReport {
   linesAdded: number;
   linesDeleted: number;
   totalLinesChanged: number;
+  productionLinesChanged?: number;
+  testLinesChanged?: number;
+  docLinesChanged?: number;
+  generatedLinesChanged?: number;
+  compactionRequired?: boolean;
+  riskTier?: 'NORMAL' | 'HIGH_RISK' | 'FAIL_CLOSED';
   filesModifiedCount: number;
   filesModified: string[];
   sensitivePatternsMatched: string[];

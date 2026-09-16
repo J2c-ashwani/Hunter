@@ -158,8 +158,10 @@ export class AuthoritativeBountyVerifier {
 
     const { owner, repo, issueNumber } = parsed;
 
-    // Try multiple Algora endpoints to find the bounty
+    // Try multiple Algora endpoints to find the bounty (modern public board + legacy console endpoints)
     const endpoints = [
+      `https://algora.io/${owner.toLowerCase()}/bounties`,
+      `https://algora.io/${owner}/bounties`,
       `https://console.algora.io/org/${owner}/bounties?status=open`,
       `https://algora.io/org/${owner}/bounties/community`,
     ];

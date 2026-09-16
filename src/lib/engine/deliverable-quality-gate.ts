@@ -196,15 +196,31 @@ export class DeliverableQualityGate {
         bountyUsd: input.bountyUsd,
       });
 
+      // Critic score is telemetry (CEO Directive #3: score is telemetry; BLOCKER=0 & HIGH=0 decide readiness)
       criticScore = criticResult.confidenceScore;
       criticVerdict = criticResult.maintainerVerdict;
 
+      const criticFindings = criticResult.findings || [];
+      const blockerFindings = criticFindings.filter(
+        (f) => f.severity === 'BLOCKER' || f.severity === 'HIGH'
+      );
+
       if (criticResult.maintainerVerdict === 'REJECT') {
         blockers.push(`ADVERSARIAL_CRITIC_REJECTED: Maintainer critic rejected deliverable: ${criticResult.criticalDefects.join('; ')}`);
-      } else if (criticResult.confidenceScore < 65) {
-        blockers.push(`ADVERSARIAL_CRITIC_LOW_CONFIDENCE: Score ${criticResult.confidenceScore}/100 below required threshold (65): ${criticResult.criticSummary}`);
-      } else if (criticResult.criticalDefects.length > 0) {
-        warnings.push(`Critic identified potential defects: ${criticResult.criticalDefects.join('; ')}`);
+      } else if (blockerFindings.length > 0) {
+        for (const finding of blockerFindings) {
+          blockers.push(`CRITIC_${finding.severity}: [${finding.category}] ${finding.description}`);
+        }
+      } else if (criticResult.criticalDefects.length > 0 && criticResult.maintainerVerdict !== 'MERGE_READY') {
+        blockers.push(`ADVERSARIAL_CRITIC_DEFECTS: ${criticResult.criticalDefects.join('; ')}`);
+      }
+
+      // Non-blocking findings become telemetry warnings
+      const nonBlockerFindings = criticFindings.filter(
+        (f) => f.severity === 'MEDIUM' || f.severity === 'LOW' || f.severity === 'INFO'
+      );
+      for (const finding of nonBlockerFindings) {
+        warnings.push(`CRITIC_${finding.severity}: [${finding.category}] ${finding.description}`);
       }
     }
 

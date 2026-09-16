@@ -10,6 +10,7 @@ export interface RepoAnalysisResult {
   runtime: 'node' | 'python' | 'go' | 'rust' | 'unknown';
   packageManager: 'npm' | 'pnpm' | 'yarn' | 'bun' | 'pip' | 'poetry' | 'go' | 'cargo' | 'unknown';
   testCommand: { cmd: string; args: string[] };
+  installCommand?: { cmd: string; args: string[] };
   buildCommand?: { cmd: string; args: string[] };
   lintCommand?: { cmd: string; args: string[] };
   typecheckCommand?: { cmd: string; args: string[] };
@@ -47,6 +48,7 @@ export class RepositoryAnalyzer {
     let runtime: RepoAnalysisResult['runtime'] = 'unknown';
     let packageManager: RepoAnalysisResult['packageManager'] = 'unknown';
     let testCommand: RepoAnalysisResult['testCommand'] = { cmd: 'git', args: ['status'] };
+    let installCommand: RepoAnalysisResult['installCommand'];
     let buildCommand: RepoAnalysisResult['buildCommand'];
     let lintCommand: RepoAnalysisResult['lintCommand'];
     let typecheckCommand: RepoAnalysisResult['typecheckCommand'];
@@ -58,6 +60,16 @@ export class RepositoryAnalyzer {
       if (files.has('bun.lockb') || files.has('bun.lock')) packageManager = 'bun';
       else if (files.has('pnpm-lock.yaml')) packageManager = 'pnpm';
       else if (files.has('yarn.lock')) packageManager = 'yarn';
+
+      if (packageManager === 'pnpm') {
+        installCommand = { cmd: 'pnpm', args: ['install', '--no-frozen-lockfile'] };
+      } else if (packageManager === 'yarn') {
+        installCommand = { cmd: 'yarn', args: ['install'] };
+      } else if (packageManager === 'bun') {
+        installCommand = { cmd: 'bun', args: ['install'] };
+      } else {
+        installCommand = { cmd: 'npm', args: ['install'] };
+      }
 
       try {
         const pkgJsonPath = path.join(repoDir, 'package.json');
@@ -174,6 +186,7 @@ export class RepositoryAnalyzer {
       runtime,
       packageManager,
       testCommand,
+      installCommand,
       buildCommand,
       lintCommand,
       typecheckCommand,

@@ -41,5 +41,8 @@ describe('Financial Ledger Purity & State Transitions Tests', () => {
 
     const summary = await LedgerEngine.getLedgerSummary();
     expect(summary.confirmedReceivedUsd).toBeGreaterThanOrEqual(75.0);
+
+    // Clean up to prevent polluting other test suites
+    await db.execute('DELETE FROM financial_ledger WHERE claim_id = ?', ['claim-test-001']);
   });
 });

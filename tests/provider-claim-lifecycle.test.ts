@@ -5,8 +5,12 @@ import { SafeHttpClient } from '../src/lib/engine/http-client';
 import { getDb } from '../src/lib/db';
 
 describe('ProviderClaimClient & Financial Truth Lifecycle', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.restoreAllMocks();
+    const db = getDb();
+    await db.execute("DELETE FROM financial_ledger WHERE claim_id = 'claim-stripe-transfer'");
+    await db.execute("DELETE FROM opportunity_claims WHERE id = 'claim-stripe-transfer'");
+    await db.execute("DELETE FROM opportunities WHERE id = 'opp-stripe-transfer'");
   });
 
   it('should format Opire claim in PR body', () => {
@@ -271,5 +275,10 @@ describe('ProviderClaimClient & Financial Truth Lifecycle', () => {
     expect(ledger.length).toBe(1);
     expect(ledger[0].bucket).toBe('RECEIVED_CONFIRMED');
     expect(ledger[0].gross_amount).toBe(120.0);
+
+    // Clean up to prevent polluting other test suites
+    await db.execute("DELETE FROM financial_ledger WHERE claim_id = 'claim-bank-settled'");
+    await db.execute("DELETE FROM opportunity_claims WHERE id = 'claim-bank-settled'");
+    await db.execute("DELETE FROM opportunities WHERE id = 'opp-bank-settled'");
   });
 });

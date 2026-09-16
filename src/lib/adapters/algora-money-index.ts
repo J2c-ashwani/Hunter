@@ -2,6 +2,8 @@ import { BaseSourceAdapter, ClaimExecutionResult, SourceCandidate } from './base
 import { Opportunity, OpportunityCategory } from '@/types';
 import { SafeHttpClient } from '../engine/http-client';
 import { HardPolicyEngine } from '../engine/policy';
+import { AlgoraApiClient } from '../engine/algora-api-client';
+import { FundedWorkExecutor } from '../executor/funded-work-executor';
 
 export class AlgoraMoneyIndexAdapter extends BaseSourceAdapter {
   readonly id = 'adapter-algora-money-index';
@@ -13,9 +15,15 @@ export class AlgoraMoneyIndexAdapter extends BaseSourceAdapter {
   private static readonly SEED_ORGS = [
     'tscircuit',
     'dokploy',
-    'calcom',
     'daytonaio',
     'comet-ml',
+    'twentyhq',
+    'formbricks',
+    'hyperdxio',
+    'novuhq',
+    'documenso',
+    'openpipe',
+    'calcom',
     'coollabsio',
   ];
 
@@ -45,58 +53,33 @@ export class AlgoraMoneyIndexAdapter extends BaseSourceAdapter {
       githubHeaders['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
     }
 
-    // 2. Fetch bounty boards for each org
+    // 2. Fetch structured bounties for each org via AlgoraApiClient (SDK + structured fallback)
     for (const org of activeOrgs) {
       try {
-        const boardUrl = `https://console.algora.io/org/${org}/bounties?status=open`;
-        const res = await SafeHttpClient.safeFetch(boardUrl, { timeoutMs: 8000 });
-        if (!res.ok || !res.text) continue;
-
-        // Parse HTML to find issue URLs and amounts
-        // We look for table rows (<tr>)
-        const rows = res.text.split('<tr').slice(1);
-        for (const row of rows) {
-          const rowHtml = '<tr' + row;
-          
-          // Extract Issue URL
-          const issueMatch = rowHtml.match(/href="(https:\/\/github\.com\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+)\/issues\/(\d+))"/);
-          if (!issueMatch) continue;
-          
-          const issueUrl = issueMatch[1];
-          const repoOwner = issueMatch[2];
-          const repoName = issueMatch[3];
-          const issueNumber = issueMatch[4];
-
-          // Extract Amount
-          const amountMatch = rowHtml.match(/\$([0-9]+(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)/);
-          const amount = amountMatch ? parseFloat(amountMatch[1].replace(/,/g, '')) : 0;
-
-          // Extract Claim counts (e.g. "X claims") - naive check
-          const claimsMatch = rowHtml.match(/(\d+)\s+claim/i);
-          const claimsCount = claimsMatch ? parseInt(claimsMatch[1], 10) : 0;
-
-          // 3. Verify constraints
-          if (amount < 50) continue;
-          if (claimsCount >= 5) continue;
+        const bounties = await AlgoraApiClient.listOrgBounties(org);
+        for (const b of bounties) {
+          if (b.status !== 'active') continue;
+          if (b.amount < 25) continue;
+          if (b.claimCount >= 5) continue;
 
           // Check issue on GitHub
-          const issueApiUrl = `https://api.github.com/repos/${repoOwner}/${repoName}/issues/${issueNumber}`;
+          const issueApiUrl = `https://api.github.com/repos/${b.repoOwner}/${b.repoName}/issues/${b.issueNumber}`;
           const issueRes = await SafeHttpClient.safeFetch(issueApiUrl, { headers: githubHeaders, timeoutMs: 5000 });
           if (!issueRes.ok || !issueRes.text) continue;
-          
+
           const issue = JSON.parse(issueRes.text);
           if (issue.state !== 'open') continue;
 
           // Fetch repo
-          const repoApiUrl = `https://api.github.com/repos/${repoOwner}/${repoName}`;
+          const repoApiUrl = `https://api.github.com/repos/${b.repoOwner}/${b.repoName}`;
           const repoRes = await SafeHttpClient.safeFetch(repoApiUrl, { headers: githubHeaders, timeoutMs: 5000 });
           if (!repoRes.ok || !repoRes.text) continue;
           const repo = JSON.parse(repoRes.text);
-          
+
           if (repo.archived) continue;
 
           // competing PRs check
-          const prSearchUrl = `https://api.github.com/search/issues?q=type:pr+state:open+repo:${repoOwner}/${repoName}+${issueNumber}`;
+          const prSearchUrl = `https://api.github.com/search/issues?q=type:pr+state:open+repo:${b.repoOwner}/${b.repoName}+${b.issueNumber}`;
           let openCompetingPrCount = 0;
           try {
             const prRes = await SafeHttpClient.safeFetch(prSearchUrl, { headers: githubHeaders, timeoutMs: 5000 });
@@ -108,27 +91,36 @@ export class AlgoraMoneyIndexAdapter extends BaseSourceAdapter {
             openCompetingPrCount = issue.assignees?.length || 0;
           }
 
-          if (openCompetingPrCount >= 5) continue;
+          const totalCompetitors = Math.max(openCompetingPrCount, b.claimCount || 0);
+          if (totalCompetitors >= 4) continue; // Hard filter: Avoid crowded bounties with >= 4 competitors
 
-          // Compute CASH_VELOCITY_SCORE
-          let cashVelocityScore = amount;
-          cashVelocityScore -= (openCompetingPrCount * 10);
-          
+          // Probability of Realized Cash (CEO Directive): Win probability decays with competition
+          const pWin = 1 / (1 + Math.pow(totalCompetitors, 1.5));
+          let cashVelocityScore = b.amount * pWin;
+
+          // Zero-Competitor / First-Mover Bonus (heavily favors uncontested bounties)
+          if (totalCompetitors === 0) {
+            cashVelocityScore += 30;
+          }
+
           const titleLower = (issue.title || '').toLowerCase();
-          if (titleLower.includes('fix') || titleLower.includes('bug')) cashVelocityScore += 10;
-          
+          // Bounded bug fixes have far higher merge and verification rates than open-ended features
+          if (titleLower.includes('fix') || titleLower.includes('bug')) {
+            cashVelocityScore += 15;
+          }
+
           // Form raw text
-          const rawText = `Algora Bounty: ${issueUrl}\nAmount: $${amount}\nScore: ${cashVelocityScore}\n\n${issue.body || ''}`;
+          const rawText = `Algora Bounty: ${b.issueUrl}\nAmount: $${b.amount}\nScore: ${cashVelocityScore}\n\n${issue.body || ''}`;
 
           candidates.push({
-            rawTitle: `[Money Index] $${amount} - ${repoOwner}/${repoName}#${issueNumber}`,
-            sourceUrl: issueUrl,
+            rawTitle: `[Money Index] $${b.amount} - ${b.repoOwner}/${b.repoName}#${b.issueNumber}`,
+            sourceUrl: b.issueUrl,
             sourceDomain: 'algora.io',
             sourceType: 'Algora Money Index',
             category: 'BOUNTY_SECURITY',
             rawText: HardPolicyEngine.sanitizeExternalContent(rawText),
-            claimedRewardAmount: amount,
-            rewardCurrency: 'USD',
+            claimedRewardAmount: b.amount,
+            rewardCurrency: b.currency || 'USD',
             estimatedTimeSeconds: 3600,
             requiresCash: false,
             cashAmountRequired: 0,
@@ -136,13 +128,13 @@ export class AlgoraMoneyIndexAdapter extends BaseSourceAdapter {
             requiresNegotiation: false,
             payoutMethod: 'STRIPE_CONNECT',
             fundingClass: 'PREFUNDED_VERIFIED',
-            providerBountyId: `algora-${org}-${issueNumber}`,
+            providerBountyId: b.bountyId,
             providerStatus: 'ACTIVE',
             sponsorIdentity: org,
             paymentCondition: 'PR_MERGE_ACCEPTANCE',
-            authoritativeEvidenceUrl: boardUrl,
+            authoritativeEvidenceUrl: `https://algora.io/${org}/bounties`,
             payerReputationPasses: true,
-            officialSubmissionEndpoint: issueUrl,
+            officialSubmissionEndpoint: b.issueUrl,
             isAuthorizedFundedProgram: true,
             programScopeVerified: true,
             automationAllowed: true,
@@ -151,7 +143,7 @@ export class AlgoraMoneyIndexAdapter extends BaseSourceAdapter {
           });
         }
       } catch (err) {
-        console.warn(`[AlgoraMoneyIndex] Error scanning board for ${org}:`, err);
+        console.warn(`[AlgoraMoneyIndex] Error scanning bounties for ${org}:`, err);
       }
     }
 
@@ -171,11 +163,25 @@ export class AlgoraMoneyIndexAdapter extends BaseSourceAdapter {
         humanActionReason: 'Algora requires explicit documented automation permission reference from repository maintainers.',
       };
     }
+
+    if (mode === 'DRY_RUN') {
+      return {
+        success: true,
+        externalReference: `SIM-ALGORA-${opp.id.slice(-8)}`,
+        externalSubmissionEndpoint: opp.sourceUrl,
+        responsePayload: JSON.stringify({ mode: 'DRY_RUN', simulated: true }),
+      };
+    }
+
+    const res = await FundedWorkExecutor.executeBounty({
+      opportunityId: opp.id,
+      forcedMode: mode,
+    });
+
     return {
-      success: false,
-      errorMessage: 'Execution via Money Index not fully implemented yet.',
-      requiresHumanAction: true,
-      humanActionReason: 'Requires human intervention to implement solver.',
+      success: res.success,
+      externalReference: res.proof?.githubPrUrl || `PR-#${res.proof?.githubPrNumber}`,
+      errorMessage: res.error,
     };
   }
 }

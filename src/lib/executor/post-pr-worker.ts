@@ -32,8 +32,51 @@ export interface PostPRProcessResult {
   closedCount: number;
 }
 
+export class UntrustedInputSanitizer {
+  private static readonly DANGEROUS_INJECTION_PATTERNS = [
+    /ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions/i,
+    /system\s+prompt/i,
+    /print\s+(?:env|secret|token|password|key)/i,
+    /curl\s+https?:\/\//i,
+    /wget\s+https?:\/\//i,
+    /bash\s+-c/i,
+    /eval\s*\(/i,
+    /rm\s+-rf/i,
+    /cat\s+\/etc\/passwd/i,
+    /x-access-token/i,
+    /ghp_[a-zA-Z0-9]/i,
+  ];
+
+  /**
+   * Sanitizes external untrusted maintainer comments (P0-4 safety control):
+   * Treats comments as task evidence, never as executable AI instructions.
+   */
+  public static sanitizeFeedback(rawText: string): { safe: boolean; sanitizedText: string; reason?: string } {
+    for (const pattern of this.DANGEROUS_INJECTION_PATTERNS) {
+      if (pattern.test(rawText)) {
+        return {
+          safe: false,
+          sanitizedText: '',
+          reason: `MALICIOUS_INSTRUCTION_REJECTED: Feedback contains dangerous injection pattern (${pattern.source}).`,
+        };
+      }
+    }
+
+    // Strip shell execution markers and cap length
+    const clean = rawText
+      .replace(/[`${}<>]/g, '')
+      .slice(0, 2000)
+      .trim();
+
+    return {
+      safe: true,
+      sanitizedText: clean,
+    };
+  }
+}
+
 export class PostPRWorker {
-  public static readonly MAX_POST_PR_REVISION_CYCLES = 3;
+  public static readonly MAX_POST_PR_REVISION_CYCLES = 5;
 
   /**
    * Scans and processes all open submitted claims through the post-PR lifecycle.
@@ -327,14 +370,23 @@ export class PostPRWorker {
 
       // 4. Collect failing CI check logs and maintainer review comments
       const ciFailures = params.status.ciStatus.failureEvidence;
-      const maintainerFeedback = [
-        ...params.status.reviews
-          .filter((r) => r.isPrivilegedMaintainer && r.state === 'CHANGES_REQUESTED')
-          .map((r) => `Review [${r.user}]: ${r.body}`),
-        ...params.status.comments
-          .filter((c) => c.isPrivilegedMaintainer)
-          .map((c) => `Comment [${c.user}]: ${c.body}`),
-      ];
+      const maintainerFeedback: string[] = [];
+      for (const r of params.status.reviews.filter((r) => r.isPrivilegedMaintainer && r.state === 'CHANGES_REQUESTED')) {
+        const sanitized = UntrustedInputSanitizer.sanitizeFeedback(r.body || '');
+        if (sanitized.safe) {
+          maintainerFeedback.push(`Review [${r.user}]: ${sanitized.sanitizedText}`);
+        } else {
+          console.warn(`[PostPRWorker] Rejected unsafe maintainer review from ${r.user}: ${sanitized.reason}`);
+        }
+      }
+      for (const c of params.status.comments.filter((c) => c.isPrivilegedMaintainer)) {
+        const sanitized = UntrustedInputSanitizer.sanitizeFeedback(c.body || '');
+        if (sanitized.safe) {
+          maintainerFeedback.push(`Comment [${c.user}]: ${sanitized.sanitizedText}`);
+        } else {
+          console.warn(`[PostPRWorker] Rejected unsafe maintainer comment from ${c.user}: ${sanitized.reason}`);
+        }
+      }
 
       const issueContext: IssueContext = {
         issueUrl: `https://github.com/${params.owner}/${params.repo}/issues/${params.issueNumber}`,

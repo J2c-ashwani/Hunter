@@ -28,6 +28,14 @@ describe('Delta Test Runner & Baseline Intelligence Tests', () => {
 
     const goFails = TestRunner.extractFailedTestNames(goOutput);
     expect(goFails).toContain('TestLegacyFlaky');
+
+    const vitestOutput = `
+      × should REALLY clone git repo and build with nixpacks 1911ms
+      × should REALLY clone with submodules when enabled 2154ms
+    `;
+    const vitestFails = TestRunner.extractFailedTestNames(vitestOutput);
+    expect(vitestFails).toContain('should REALLY clone git repo and build with nixpacks');
+    expect(vitestFails).toContain('should REALLY clone with submodules when enabled');
   });
 
   it('should pass delta tests if only pre-existing baseline failures occur', async () => {
