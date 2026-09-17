@@ -10,6 +10,8 @@
  * - Enforces the SELLER_DISCOVERABLE_EXTERNALLY gate with live provider proof
  */
 
+import { getCanonicalBaseUrl } from '../config/canonical-url';
+
 export interface SellerPublicationStatus {
   isRegistered: boolean;
   planVerifiedOnProvider: boolean;
@@ -29,8 +31,9 @@ export interface SellerPublicationStatus {
 }
 
 export class NeverminedSellerPublisher {
-  public static readonly DEFAULT_ENDPOINT =
-    'https://pasteur-hunter-service.onrender.com/api/paid/pr-audit';
+  public static get DEFAULT_ENDPOINT(): string {
+    return `${getCanonicalBaseUrl()}/api/paid/pr-audit`;
+  }
   public static readonly DEFAULT_PLAN_ID = 'did:nv:plan-hunter-pr-audit-v1';
   public static readonly DEFAULT_PRICE_USD = 2.0;
   private static readonly FACILITATOR_API_URL =
@@ -87,12 +90,13 @@ export class NeverminedSellerPublisher {
    * Fails closed with EXTERNAL_PROOF_PENDING unless provider confirms live registration.
    */
   public static async verifyExternalDiscovery(
-    baseUrl: string = 'https://pasteur-hunter-service.onrender.com'
+    baseUrl?: string
   ): Promise<SellerPublicationStatus> {
+    const effectiveBaseUrl = baseUrl || getCanonicalBaseUrl();
     const blockers: string[] = [];
 
     const planId = process.env.NEVERMINED_PR_AUDIT_PLAN_ID || this.DEFAULT_PLAN_ID;
-    const endpointUrl = `${baseUrl}/api/paid/pr-audit`;
+    const endpointUrl = `${effectiveBaseUrl}/api/paid/pr-audit`;
     const priceUsd = this.DEFAULT_PRICE_USD;
 
     // 1. Verify Manifest Endpoints (local surface)
@@ -133,14 +137,15 @@ export class NeverminedSellerPublisher {
    * Generates public directory registration payload for Nevermined and Agentic Market
    */
   public static getDirectoryRegistrationPayload(
-    baseUrl: string = 'https://pasteur-hunter-service.onrender.com'
+    baseUrl?: string
   ) {
+    const effectiveBaseUrl = baseUrl || getCanonicalBaseUrl();
     return {
       name: 'Hunter PR Audit Agent',
       serviceId: 'pr-audit-v1',
       description:
         'Autonomous pull-request regression and security audit engine for AI coding agents and CI workflows.',
-      endpoint: `${baseUrl}/api/paid/pr-audit`,
+      endpoint: `${effectiveBaseUrl}/api/paid/pr-audit`,
       method: 'POST',
       price: {
         amount: this.DEFAULT_PRICE_USD,

@@ -25,6 +25,7 @@ import { POST as x402Handler } from '../src/app/api/paid/pr-audit/x402/route';
 import { NextRequest } from 'next/server';
 import { SafeHttpClient } from '../src/lib/engine/http-client';
 import { BaseOnChainVerifier } from '../src/lib/security/base-onchain-verifier';
+import { getCanonicalBaseUrl } from '../src/lib/config/canonical-url';
 
 export async function runX402Canary() {
   console.log('═══════════════════════════════════════════════════════════════════════');
@@ -205,7 +206,7 @@ export async function runX402Canary() {
   let agenticMarketIndexed = false;
 
   try {
-    const serviceUrl = 'https://pasteur-hunter-service.onrender.com/api/paid/pr-audit/x402';
+    const serviceUrl = `${getCanonicalBaseUrl()}/api/paid/pr-audit/x402`;
     const checkUrl = `https://agentic.market/api/services?url=${encodeURIComponent(serviceUrl)}`;
     const registryRes = await SafeHttpClient.safeFetch(checkUrl, { timeoutMs: 3000 });
     if (registryRes.ok && registryRes.text.includes(serviceUrl)) {

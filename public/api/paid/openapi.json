@@ -7,8 +7,8 @@
   },
   "servers": [
     {
-      "url": "https://pasteur-hunter-service.onrender.com",
-      "description": "Production Render Node"
+      "url": "https://hunter-eight-ashy.vercel.app",
+      "description": "Production Canonical Gateway (Vercel)"
     }
   ],
   "paths": {

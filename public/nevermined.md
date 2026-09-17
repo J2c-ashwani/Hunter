@@ -4,8 +4,8 @@ Hunter exposes an autonomous pull-request analysis engine designed for developer
 
 ## Endpoints
 
-- **Dedicated Nevermined Endpoint**: `POST https://pasteur-hunter-service.onrender.com/api/paid/pr-audit/nevermined`
-- **Central Multi-Rail Router**: `POST https://pasteur-hunter-service.onrender.com/api/paid/pr-audit`
+- **Dedicated Nevermined Endpoint**: `POST https://hunter-eight-ashy.vercel.app/api/paid/pr-audit/nevermined`
+- **Central Multi-Rail Router**: `POST https://hunter-eight-ashy.vercel.app/api/paid/pr-audit`
 
 ---
 
@@ -15,7 +15,7 @@ Hunter exposes an autonomous pull-request analysis engine designed for developer
 Make a POST request without a payment header to receive the payment specification:
 
 ```bash
-curl -i -X POST https://pasteur-hunter-service.onrender.com/api/paid/pr-audit/nevermined \
+curl -i -X POST https://hunter-eight-ashy.vercel.app/api/paid/pr-audit/nevermined \
   -H "Content-Type: application/json" \
   -d '{"repoUrl": "https://github.com/example/project", "prNumber": 42}'
 ```
@@ -35,7 +35,7 @@ X-Payment-Required: payment-signature
     "currency": "USD",
     "paymentHeader": "payment-signature",
     "neverminedPlanId": "did:nv:plan-hunter-pr-audit-v1",
-    "endpoint": "https://pasteur-hunter-service.onrender.com/api/paid/pr-audit/nevermined"
+    "endpoint": "https://hunter-eight-ashy.vercel.app/api/paid/pr-audit/nevermined"
   }
 }
 ```
@@ -55,7 +55,7 @@ const payments = Payments.getInstance({
 const token = await payments.plans.getAccessToken('did:nv:plan-hunter-pr-audit-v1');
 
 // Call Hunter PR Audit endpoint
-const response = await fetch('https://pasteur-hunter-service.onrender.com/api/paid/pr-audit/nevermined', {
+const response = await fetch('https://hunter-eight-ashy.vercel.app/api/paid/pr-audit/nevermined', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',

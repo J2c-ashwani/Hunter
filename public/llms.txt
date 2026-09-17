@@ -15,7 +15,7 @@ Price: **$2.00 USD** (per PR audit)
 ### Dedicated Endpoints & Payment Rails
 
 #### 1. Coinbase x402 v2 on Base (CDP Bazaar & Agentic Market)
-- **Endpoint**: `POST https://pasteur-hunter-service.onrender.com/api/paid/pr-audit/x402`
+- **Endpoint**: `POST https://hunter-eight-ashy.vercel.app/api/paid/pr-audit/x402`
 - **Network**: Base Mainnet (`eip155:8453`)
 - **Asset**: Base USDC (`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`)
 - **Price (Atomic Units)**: `2000000` (6 decimals = $2.00 USDC)
@@ -25,19 +25,19 @@ Price: **$2.00 USD** (per PR audit)
 - **Bazaar Extension**: Fully indexed for autonomous discovery on CDP Bazaar and Agentic Market.
 
 #### 2. Nevermined x402 (Stripe Express Rail)
-- **Endpoint**: `POST https://pasteur-hunter-service.onrender.com/api/paid/pr-audit/nevermined`
+- **Endpoint**: `POST https://hunter-eight-ashy.vercel.app/api/paid/pr-audit/nevermined`
 - **Plan ID**: `did:nv:plan-hunter-pr-audit-v1`
 - **Authorization Header**: `payment-signature: <nvm_jwt_access_token>`
 - **Settlement**: Facilitated through Nevermined with fiat settlement via Stripe Express.
 
 #### 3. Skyfire KYA-Pay (AI Agent Payment Network)
-- **Endpoint**: `POST https://pasteur-hunter-service.onrender.com/api/paid/pr-audit/skyfire`
+- **Endpoint**: `POST https://hunter-eight-ashy.vercel.app/api/paid/pr-audit/skyfire`
 - **Authorization Header**: `kyapay-token: <ES256_signed_jwt>`
 - **Issuer**: `https://app.skyfire.xyz`
 - **Settlement**: Charge Token API with 51-hour settlement tracking.
 
 #### 4. Service Directory & Router
-- **Endpoint**: `POST https://pasteur-hunter-service.onrender.com/api/paid/pr-audit`
+- **Endpoint**: `POST https://hunter-eight-ashy.vercel.app/api/paid/pr-audit`
 - Returns directory of available rails, specifications, and router guidance.
 
 ---
@@ -58,5 +58,5 @@ or:
 ```
 
 ## Documentation & Specs
-- Nevermined Guide: https://pasteur-hunter-service.onrender.com/nevermined.md
-- OpenAPI Specification: https://pasteur-hunter-service.onrender.com/api/paid/openapi.json
+- Nevermined Guide: https://hunter-eight-ashy.vercel.app/nevermined.md
+- OpenAPI Specification: https://hunter-eight-ashy.vercel.app/api/paid/openapi.json

@@ -22,6 +22,7 @@ import { getDb } from '@/lib/db';
 import { SafeHttpClient } from '../engine/http-client';
 import { CDPSupportedNetworkResolver, PaymentRequirementV2 } from './cdp-supported-network-resolver';
 import { BazaarMetadataBuilder } from './bazaar-metadata-builder';
+import { getCanonicalBaseUrl } from '../config/canonical-url';
 
 export interface PaymentRequiredChallengePayload {
   x402Version: 2;
@@ -67,19 +68,20 @@ export class CDPX402Facilitator {
    * Build the canonical Base64-encoded PAYMENT-REQUIRED challenge header for x402 v2.
    */
   public static buildPaymentRequiredHeader(
-    endpointUrl: string = 'https://pasteur-hunter-service.onrender.com/api/paid/pr-audit/x402',
+    endpointUrl?: string,
     priceUsd: number = 2.0
   ): {
     headerValue: string;
     challengePayload: PaymentRequiredChallengePayload;
   } {
+    const targetUrl = endpointUrl || `${getCanonicalBaseUrl()}/api/paid/pr-audit/x402`;
     const { requirement } = CDPSupportedNetworkResolver.resolvePaymentRequirement(priceUsd);
     const extensions = BazaarMetadataBuilder.buildPRAuditExtension();
 
     const challengePayload: PaymentRequiredChallengePayload = {
       x402Version: 2,
       resource: {
-        url: endpointUrl,
+        url: targetUrl,
         description: 'Hunter Autonomous PR Security & Regression Audit',
         mimeType: 'application/json',
       },

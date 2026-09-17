@@ -16,6 +16,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { NeverminedFacilitator } from '@/lib/security/nevermined-facilitator';
 import { PRAuditService } from '@/lib/services/pr-audit-service';
 import { getDb } from '@/lib/db';
+import { getCanonicalBaseUrl } from '@/lib/config/canonical-url';
 import { randomUUID } from 'crypto';
 
 export async function POST(req: NextRequest) {
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
             planId: process.env.NEVERMINED_PR_AUDIT_PLAN_ID || '28551663341393960731440360311939355580627820356344114890725292429670103912068',
             checkoutUrl: process.env.NEVERMINED_CHECKOUT_URL || 'https://nevermined.app/checkout/28551663341393960731440360311939355580627820356344114890725292429670103912068',
             settlementRail: process.env.NEVERMINED_SETTLEMENT_RAIL || 'STABLECOIN',
-            discoveryManifest: `${req.nextUrl.origin}/nevermined.md`,
+            discoveryManifest: `${getCanonicalBaseUrl()}/nevermined.md`,
           },
         },
         {
@@ -80,7 +81,32 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Execute Core PR Audit Workload
+    // 4. Pre-validate Target Resource
+    if (!targetPrUrl) {
+      return NextResponse.json(
+        {
+          error: 'SellerAdmissionRejected',
+          reasons: ['Missing prUrl or repoUrl + prNumber combination.'],
+        },
+        { status: 400 }
+      );
+    }
+
+    // 5. SETTLEMENT BEFORE COMPUTE: Settle Permissions via Nevermined Facilitator FIRST
+    // P0 Economic Invariant: Settlement failure causes ZERO Gemini compute and $0 AI cost
+    const settlement = await NeverminedFacilitator.settlePermissions(paymentSignature, requiredPriceUsd);
+    if (!settlement.settled) {
+      return NextResponse.json(
+        {
+          error: 'PaymentSettlementFailed',
+          message: 'Nevermined settlement failed. Workload withheld (zero compute consumed).',
+          details: settlement.error,
+        },
+        { status: 502 }
+      );
+    }
+
+    // 6. Execute Core PR Audit Workload ONLY AFTER SUCCESSFUL SETTLEMENT
     const execution = await PRAuditService.executeAudit({
       prUrl: targetPrUrl,
       repoUrl: body.repoUrl,
@@ -99,19 +125,6 @@ export async function POST(req: NextRequest) {
           economics: execution.economics,
         },
         { status: 400 }
-      );
-    }
-
-    // 5. Settle Permissions via Nevermined Facilitator
-    const settlement = await NeverminedFacilitator.settlePermissions(paymentSignature, requiredPriceUsd);
-    if (!settlement.settled) {
-      return NextResponse.json(
-        {
-          error: 'PaymentSettlementFailed',
-          message: 'PR audit completed but Nevermined settlement failed. Result withheld.',
-          details: settlement.error,
-        },
-        { status: 502 }
       );
     }
 

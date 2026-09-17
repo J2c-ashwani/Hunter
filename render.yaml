@@ -1,7 +1,10 @@
 # ==============================================================================
 # RENDER INFRASTRUCTURE-AS-CODE BLUEPRINT (SUPABASE INTEGRATED)
 # Project: Hunter (Autonomous Opportunity Hunter & Cash Capture Agent)
-# Architecture: 24/7 Background Worker + Managed Supabase PostgreSQL
+# Topology:
+#   - Render: Strictly 24/7 Persistent Compute Workers (no inbound HTTP web services)
+#   - Vercel: Canonical Public HTTP & API Gateway (https://hunter-eight-ashy.vercel.app)
+#   - Supabase: Shared Central State & Ledger (PostgreSQL)
 # ==============================================================================
 
 services:

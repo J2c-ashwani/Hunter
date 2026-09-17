@@ -13,9 +13,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { POST as handleX402 } from './x402/route';
 import { POST as handleNevermined } from './nevermined/route';
 import { POST as handleSkyfire } from './skyfire/route';
+import { getCanonicalBaseUrl } from '@/lib/config/canonical-url';
 
 export async function GET(req: NextRequest) {
-  const origin = req.nextUrl.origin;
+  const origin = getCanonicalBaseUrl();
   return NextResponse.json({
     service: 'Hunter Autonomous PR Security & Regression Audit',
     version: '2.0.0',
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Default directory response directing caller to choose their dedicated payment rail
-  const origin = req.nextUrl.origin;
+  const origin = getCanonicalBaseUrl();
   return NextResponse.json(
     {
       service: 'Hunter Autonomous PR Security & Regression Audit',

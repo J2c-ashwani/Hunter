@@ -105,51 +105,54 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Obtain PR Audit Workload (Reuse uncharged cache if buyer is retrying payment, or compute fresh)
-    let auditResult = await SkyfireTokenProcessor.getCachedUnchargedAudit(tokenJti, targetPrUrl || '');
-    let computeCost = 0.0;
-
-    if (!auditResult) {
-      const execution = await PRAuditService.executeAudit({
-        prUrl: targetPrUrl,
-        repoUrl: body.repoUrl,
-        prNumber: body.prNumber,
-        pricePaidUsd: requiredPriceUsd,
-        callerRail: 'SKYFIRE',
-        paymentToken: token,
-        requesterIp: req.headers.get('x-forwarded-for') || undefined,
-      });
-
-      if (!execution.admitted || !execution.result) {
-        return NextResponse.json(
-          {
-            error: 'SellerAdmissionRejected',
-            reasons: execution.blockerReasons,
-            economics: execution.economics,
-          },
-          { status: 400 }
-        );
-      }
-      auditResult = execution.result;
-      computeCost = execution.economics?.estimatedComputeCostUsd || execution.computeBudgetUsd || 0.0;
+    // 3. Pre-validate Target Resource
+    if (!targetPrUrl) {
+      return NextResponse.json(
+        {
+          error: 'SellerAdmissionRejected',
+          reasons: ['Missing prUrl or repoUrl + prNumber combination.'],
+        },
+        { status: 400 }
+      );
     }
 
-    // 4. Charge Token via official Skyfire Charge Token API
-    // The safe flow: validate token -> introspect -> idempotency -> compute -> charge accepted -> ONLY THEN return result
+    // 4. SETTLEMENT BEFORE COMPUTE: Charge Token via official Skyfire Charge Token API FIRST
+    // P0 Economic Invariant: Settlement failure causes ZERO Gemini compute and $0 AI cost
     const charge = await SkyfireTokenProcessor.chargeToken(token, requiredPriceUsd);
     if (!charge.charged) {
-      // Retain cached uncharged audit internally so buyer can retry payment without rerunning Gemini
-      await SkyfireTokenProcessor.setCachedUnchargedAudit(tokenJti, targetPrUrl || '', auditResult);
-
       return NextResponse.json(
         {
           error: 'PaymentChargeFailed',
-          message: 'PR audit completed but token charge was rejected by Skyfire facilitator. Result withheld pending valid payment.',
+          message: 'Token charge was rejected by Skyfire facilitator. Workload withheld (zero compute consumed).',
           details: charge.error,
         },
         { status: 502 }
       );
     }
+
+    // 5. Execute Core PR Audit Workload ONLY AFTER SUCCESSFUL CHARGE
+    const execution = await PRAuditService.executeAudit({
+      prUrl: targetPrUrl,
+      repoUrl: body.repoUrl,
+      prNumber: body.prNumber,
+      pricePaidUsd: requiredPriceUsd,
+      callerRail: 'SKYFIRE',
+      paymentToken: token,
+      requesterIp: req.headers.get('x-forwarded-for') || undefined,
+    });
+
+    if (!execution.admitted || !execution.result) {
+      return NextResponse.json(
+        {
+          error: 'SellerAdmissionRejected',
+          reasons: execution.blockerReasons,
+          economics: execution.economics,
+        },
+        { status: 400 }
+      );
+    }
+
+    const auditResult = execution.result;
 
     // Persist settled execution to durable idempotency cache
     await SkyfireTokenProcessor.setCachedExecution(

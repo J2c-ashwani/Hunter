@@ -17,6 +17,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { CDPX402Facilitator } from '@/lib/security/cdp-x402-facilitator';
 import { PRAuditService } from '@/lib/services/pr-audit-service';
 import { getDb } from '@/lib/db';
+import { getCanonicalBaseUrl } from '@/lib/config/canonical-url';
 import { randomUUID } from 'crypto';
 
 export async function POST(req: NextRequest) {
@@ -24,7 +25,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const targetPrUrl = body.prUrl || (body.repoUrl && typeof body.prNumber === 'number' ? `${body.repoUrl.replace(/\/+$/, '')}/pull/${body.prNumber}` : undefined);
     const requiredPriceUsd = 2.0; // $2.00 USD per audit
-    const canonicalUrl = `${req.nextUrl.origin}/api/paid/pr-audit/x402`;
+    const canonicalUrl = `${getCanonicalBaseUrl()}/api/paid/pr-audit/x402`;
 
     // 1. Check for official x402 v2 payment header: PAYMENT-SIGNATURE
     const paymentSignature = req.headers.get('payment-signature');
@@ -79,7 +80,32 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Execute Core PR Audit Workload
+    // 4. Pre-validate Target Resource & Admission BEFORE spending settlement/compute
+    if (!targetPrUrl) {
+      return NextResponse.json(
+        {
+          error: 'SellerAdmissionRejected',
+          reasons: ['Missing prUrl or repoUrl + prNumber combination.'],
+        },
+        { status: 400 }
+      );
+    }
+
+    // 5. SETTLEMENT BEFORE COMPUTE: Settle Payment on Base via CDP Facilitator FIRST
+    // P0 Economic Invariant: Settlement failure causes ZERO Gemini compute and $0 AI cost
+    const settlement = await CDPX402Facilitator.settlePayment(paymentSignature, requiredPriceUsd);
+    if (!settlement.settled) {
+      return NextResponse.json(
+        {
+          error: 'PaymentSettlementFailed',
+          message: 'On-chain settlement failed with facilitator. Workload withheld (zero compute consumed).',
+          details: settlement.error,
+        },
+        { status: 502 }
+      );
+    }
+
+    // 6. Execute Core PR Audit Workload ONLY AFTER SUCCESSFUL SETTLEMENT
     const execution = await PRAuditService.executeAudit({
       prUrl: targetPrUrl,
       repoUrl: body.repoUrl,
@@ -98,19 +124,6 @@ export async function POST(req: NextRequest) {
           economics: execution.economics,
         },
         { status: 400 }
-      );
-    }
-
-    // 5. Settle Payment on Base via CDP Facilitator
-    const settlement = await CDPX402Facilitator.settlePayment(paymentSignature, requiredPriceUsd);
-    if (!settlement.settled) {
-      return NextResponse.json(
-        {
-          error: 'PaymentSettlementFailed',
-          message: 'PR audit completed but on-chain settlement failed with facilitator. Result withheld.',
-          details: settlement.error,
-        },
-        { status: 502 }
       );
     }
 
