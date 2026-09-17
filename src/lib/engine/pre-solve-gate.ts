@@ -35,11 +35,12 @@ import { AcceptanceCriteriaGate, PreSolveFeasibilityResult } from './acceptance-
 export const MIN_EXECUTABLE_BOUNTY = 25; // USD
 
 /**
- * Maximum competing PRs before blocking execution on small bounties.
- * Large bounties (>$100) may tolerate more competition.
+ * Maximum competing PRs before blocking execution.
+ * STRICT POLICY: If more than 2 PRs already exist, merge probability
+ * drops below acceptable threshold. Do not waste AI credits.
  */
-const MAX_COMPETING_PRS_SMALL_BOUNTY = 10;
-const MAX_COMPETING_PRS_LARGE_BOUNTY = 20;
+const MAX_COMPETING_PRS_SMALL_BOUNTY = 2;
+const MAX_COMPETING_PRS_LARGE_BOUNTY = 2;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
