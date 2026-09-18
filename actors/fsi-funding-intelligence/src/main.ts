@@ -63,6 +63,7 @@ export async function getActor(): Promise<ApifyActorInterface> {
 
 export interface FundingActorInput extends CompanyProfile {
   generateDeepReport?: boolean;
+  maxBudgetUsd?: number; // Optional user spending limit to prevent over-run
 }
 
 export interface ActorRunSummary {
@@ -74,11 +75,17 @@ export interface ActorRunSummary {
   developerShareUsd: number;
   estimatedComputeCostUsd: number;
   netContributionUsd: number;
+  budgetLimitReached: boolean;
 }
 
 /**
  * Core Actor execution loop.
  * Accepts an optional actorInterface parameter to allow pure mock testing.
+ *
+ * Enforces CEO Mandates:
+ * - Budget Preflight: Evaluates available budget BEFORE calling LLMs or billing.
+ * - Post-Value Charging: Charges ONLY AFTER data is persisted in dataset.
+ * - True Document Provenance: requiredDocuments is strictly authoritative from source.
  */
 export async function executeFundingActor(
   input: FundingActorInput | null,
@@ -100,8 +107,9 @@ export async function executeFundingActor(
   };
 
   const generateDeepReport = input?.generateDeepReport ?? true;
+  const maxBudget = typeof input?.maxBudgetUsd === 'number' ? input.maxBudgetUsd : Infinity;
 
-  actor.log.info(`[FSI Actor] Initializing Funding Intelligence scan for ${profile.industry} (${profile.country}, ${profile.stateOrProvince || 'National'})`);
+  actor.log.info(`[FSI Actor] Initializing Funding Intelligence scan for ${profile.industry} (${profile.country}, ${profile.stateOrProvince || 'National'}) | Max Budget: $${maxBudget}`);
 
   const allPrograms = await ProgramRepository.getAllPrograms();
   const matchedOpportunities: MatchedOpportunity[] = [];
@@ -110,6 +118,16 @@ export async function executeFundingActor(
 
   let matchedEventCharges = 0;
   let geminiCalls = 0;
+  let totalBilledUsd = 0;
+  let budgetLimitReached = false;
+
+  // Pre-calculate whether user budget can afford deep report ($1.50)
+  // Reserves budget for matches ($0.15 each)
+  const canAffordDeepReport = generateDeepReport && (maxBudget >= 1.50);
+
+  if (generateDeepReport && !canAffordDeepReport) {
+    actor.log.warning(`[FSI Actor Budget Preflight] Spending limit ($${maxBudget}) cannot support $1.50 deep assessment. Operating in deterministic mode with ZERO Gemini spend.`);
+  }
 
   for (const prog of allPrograms) {
     const gate = FundingTruthGate.evaluate(prog);
@@ -117,24 +135,36 @@ export async function executeFundingActor(
 
     if (gate.canAdvertiseAsOpen) {
       if (ruleEval.eligibility !== 'RULE_INELIGIBLE') {
+        // Budget Preflight: Can we afford another $0.15 match event?
+        if (totalBilledUsd + 0.15 > maxBudget) {
+          actor.log.info(`[FSI Actor Budget Preflight] Reached spending ceiling ($${maxBudget}). Halting additional match billing.`);
+          budgetLimitReached = true;
+          break;
+        }
+
         let matchRationale = `Matches ${ruleEval.matchedCriteria.length} verified criteria for ${prog.programName}.`;
-        let requiredDocuments: string[] = [
-          'Certificate / Articles of Incorporation',
-          'Detailed Project Work Plan & Expenditure Budget',
-          'Past 2 Years Financial Statements or Review',
+        let suggestedPreparationChecklist: string[] = [
+          'Organize internal project expenditure breakdown and timeline milestones',
+          'Prepare accountant-reviewed corporate financial summaries',
+          'Draft technical project abstract aligned with program objectives',
         ];
 
-        // Deep AI synthesis if requested
-        if (generateDeepReport) {
+        // Deep AI synthesis if requested AND budget preflight confirms affordability
+        if (canAffordDeepReport) {
           try {
             const explanation = await ExplanationEngine.explainMatch(profile, prog, ruleEval);
             matchRationale = explanation.matchRationale;
-            requiredDocuments = explanation.requiredDocuments;
+            suggestedPreparationChecklist = explanation.suggestedPreparationChecklist;
             geminiCalls++;
           } catch (err: any) {
             actor.log.warning(`[FSI Actor] AI explanation fallback for ${prog.id}: ${err.message}`);
           }
         }
+
+        // Authoritative document provenance (CEO Mandate 3)
+        const hasOfficialDocs = Array.isArray(prog.officialRequiredDocuments) && prog.officialRequiredDocuments.length > 0;
+        const documentationStatus = hasOfficialDocs ? 'OFFICIALLY_SPECIFIED' as const : 'NOT_SPECIFIED_BY_SOURCE' as const;
+        const requiredDocuments = hasOfficialDocs ? (prog.officialRequiredDocuments || []) : [];
 
         const opportunity: MatchedOpportunity = {
           programId: prog.id,
@@ -154,7 +184,9 @@ export async function executeFundingActor(
           officialSourceUrl: prog.officialSourceUrl,
           lastVerifiedAt: prog.lastVerifiedAt,
           matchRationale,
+          documentationStatus,
           requiredDocuments,
+          suggestedPreparationChecklist,
           recommendedNextAction: ruleEval.recommendedNextAction,
         };
 
@@ -173,6 +205,7 @@ export async function executeFundingActor(
             count: 1,
           });
           matchedEventCharges++;
+          totalBilledUsd += 0.15;
         } catch (err: any) {
           actor.log.warning(`[FSI Actor] PPE charge for match skipped or running locally: ${err.message}`);
         }
@@ -196,6 +229,9 @@ export async function executeFundingActor(
           officialSourceUrl: prog.officialSourceUrl,
           lastVerifiedAt: prog.lastVerifiedAt,
           matchRationale: 'Official non-funding navigation and advisory program.',
+          documentationStatus: 'NOT_SPECIFIED_BY_SOURCE',
+          requiredDocuments: [],
+          suggestedPreparationChecklist: ['Consult official advisor for intake window readiness'],
           recommendedNextAction: ruleEval.recommendedNextAction,
         };
         advisoryResources.push(advisory);
@@ -222,6 +258,9 @@ export async function executeFundingActor(
         officialSourceUrl: prog.officialSourceUrl,
         lastVerifiedAt: prog.lastVerifiedAt,
         deadline: prog.intakeCloseAt,
+        documentationStatus: 'NOT_SPECIFIED_BY_SOURCE',
+        requiredDocuments: [],
+        suggestedPreparationChecklist: [],
         recommendedNextAction: prog.nextIntakeKnown || 'Intake currently closed.',
       });
     }
@@ -231,13 +270,15 @@ export async function executeFundingActor(
   matchedOpportunities.sort((a, b) => b.fitScore - a.fitScore);
 
   let deepReportCharged = false;
-  if (generateDeepReport && matchedOpportunities.length > 0) {
+  // Charge deep report event only if affordable, requested, and opportunities were matched
+  if (canAffordDeepReport && matchedOpportunities.length > 0 && totalBilledUsd + 1.50 <= maxBudget) {
     try {
       await actor.charge({
         eventName: 'deep-funding-assessment',
         count: 1,
       });
       deepReportCharged = true;
+      totalBilledUsd += 1.50;
     } catch (err: any) {
       actor.log.warning(`[FSI Actor] PPE charge for deep report skipped or running locally: ${err.message}`);
     }
@@ -269,6 +310,7 @@ export async function executeFundingActor(
     developerShareUsd: Number(developerShareUsd.toFixed(2)),
     estimatedComputeCostUsd: Number(estimatedComputeCostUsd.toFixed(4)),
     netContributionUsd: Number(netContributionUsd.toFixed(4)),
+    budgetLimitReached,
   };
 
   await actor.setValue('OUTPUT', {

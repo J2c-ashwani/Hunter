@@ -149,4 +149,46 @@ describe('Apify PPE Actor Execution & Unit Economics (CEO P0-3 & P0-4)', () => {
     expect(summary.developerShareUsd).toBe(0);
     expect(summary.netContributionUsd).toBe(0);
   });
+
+  it('enforces Budget Preflight: halts match billing when maxBudgetUsd is capped at $0.20', async () => {
+    const mockActor = createMockActor();
+    const input: FundingActorInput = {
+      country: 'Canada',
+      stateOrProvince: 'ON',
+      industry: 'CleanTech',
+      fundingPurpose: 'R&D',
+      maxBudgetUsd: 0.20, // Only enough for 1 match ($0.15)
+      generateDeepReport: true, // Should be aborted by preflight because $0.20 < $1.50
+    };
+
+    const { summary } = await executeFundingActor(input, mockActor);
+
+    const matchCharges = mockActor.getChargedEvents().filter((e: any) => e.eventName === 'verified-opportunity-match');
+    const deepCharges = mockActor.getChargedEvents().filter((e: any) => e.eventName === 'deep-funding-assessment');
+
+    expect(matchCharges.length).toBe(1); // Exactly 1 match billed ($0.15)
+    expect(deepCharges.length).toBe(0); // Deep report aborted before execution!
+    expect(summary.grossRevenueUsd).toBe(0.15);
+    expect(summary.budgetLimitReached).toBe(true);
+    expect(summary.estimatedComputeCostUsd).toBe(0); // Zero Gemini cost burned!
+  });
+
+  it('enforces Budget Preflight: skips deep assessment ($1.50) when maxBudgetUsd is $1.00', async () => {
+    const mockActor = createMockActor();
+    const input: FundingActorInput = {
+      country: 'Canada',
+      stateOrProvince: 'ON',
+      industry: 'CleanTech',
+      fundingPurpose: 'R&D',
+      maxBudgetUsd: 1.00, // Not enough for $1.50 deep assessment
+      generateDeepReport: true,
+    };
+
+    const { summary } = await executeFundingActor(input, mockActor);
+
+    const deepCharges = mockActor.getChargedEvents().filter((e: any) => e.eventName === 'deep-funding-assessment');
+    expect(deepCharges.length).toBe(0); // Never billed deep assessment
+    expect(summary.grossRevenueUsd).toBeLessThanOrEqual(1.00);
+    expect(summary.estimatedComputeCostUsd).toBe(0); // Preflight prevented Gemini spend
+  });
 });

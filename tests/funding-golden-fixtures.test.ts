@@ -318,5 +318,36 @@ describe('20 Golden Fixtures & Trap Tests (CEO Mandates)', () => {
     expect(data.report.totalMatches).toBeGreaterThanOrEqual(1);
     expect(data.report.advisoryResources.length).toBeGreaterThanOrEqual(1);
     expect(data.report.executiveSummary).toBeDefined();
+
+    // Verify Document Provenance in matched output (CEO Mandate 3)
+    const topMatch = data.report.matchedOpportunities[0];
+    expect(topMatch.documentationStatus).toBeDefined();
+    expect(Array.isArray(topMatch.requiredDocuments)).toBe(true);
+    expect(Array.isArray(topMatch.suggestedPreparationChecklist)).toBe(true);
+  });
+
+  it('Fixture 21 [Document Provenance Separation]: requiredDocuments strictly matches source, while suggestions are advisory', () => {
+    const irap = VERIFIED_FUNDING_SEEDS.find((p) => p.id === 'fsi-nrc-irap-general')!;
+    expect(irap.officialRequiredDocuments).toBeDefined();
+    expect(irap.officialRequiredDocuments!.length).toBeGreaterThan(0);
+
+    // Advisory Clean Growth Hub must not claim mandatory documents
+    const hub = VERIFIED_FUNDING_SEEDS.find((p) => p.id === 'fsi-clean-growth-hub-advisory')!;
+    expect(hub.officialRequiredDocuments).toEqual([]);
+  });
+
+  it('Fixture 22 [Database Fallback Fail-Safe Freshness]: Seeds older than dynamic freshness window are marked REQUIRES_RECHECK', async () => {
+    // Reference date 40 days after seed verification
+    const futureDate = new Date('2026-10-30T00:00:00.000Z');
+    const programs = await ProgramRepository.getAllPrograms(futureDate);
+
+    // Dynamic programs should be marked REQUIRES_RECHECK on stale fallback
+    const staleIRAP = programs.find((p) => p.id === 'fsi-nrc-irap-general');
+    expect(staleIRAP).toBeDefined();
+    expect(staleIRAP!.verificationStatus).toBe('REQUIRES_RECHECK');
+
+    // Truth gate should block stale fallback from being advertised as open
+    const evalResult = FundingTruthGate.evaluate(staleIRAP!, futureDate);
+    expect(evalResult.canAdvertiseAsOpen).toBe(false);
   });
 });

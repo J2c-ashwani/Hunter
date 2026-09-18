@@ -14,13 +14,15 @@ import { RuleEvaluationOutput } from './rule-evaluator';
 
 export interface MatchExplanation {
   matchRationale: string;
-  requiredDocuments: string[];
+  suggestedPreparationChecklist: string[];
   actionableSteps: string[];
 }
 
 export class ExplanationEngine {
   /**
    * Generates a detailed natural-language explanation of why a company aligns with a program.
+   * Enforces CEO Mandate: Gemini provides advisory suggestions and rationale ONLY.
+   * It NEVER invents legally required documents.
    */
   public static async explainMatch(
     company: CompanyProfile,
@@ -31,7 +33,7 @@ export class ExplanationEngine {
     if (evaluation.eligibility === 'RULE_INELIGIBLE') {
       return {
         matchRationale: `Company does not satisfy hard program criteria: ${evaluation.ineligibleReasons.join('; ')}`,
-        requiredDocuments: [],
+        suggestedPreparationChecklist: [],
         actionableSteps: ['Explore alternative programs whose criteria align with your corporate profile.'],
       };
     }
@@ -56,16 +58,17 @@ Funding Program:
 - Deterministic Evaluation: ${evaluation.eligibility} (Score: ${evaluation.fitScore}/100)
 - Matched Criteria: ${evaluation.matchedCriteria.join('; ')}
 - Unverified Criteria: ${evaluation.unverifiedCriteria.join('; ')}
+${program.officialRequiredDocuments && program.officialRequiredDocuments.length > 0 ? `- Official Mandatory Documents: ${program.officialRequiredDocuments.join('; ')}` : '- Official Mandatory Documents: None officially specified by source page'}
 
 Instructions:
 1. Explain WHY the company's project/activities align with this program mandate based strictly on provided facts.
-2. List 3-5 typical official documents needed (e.g. project budget, incorporation cert, financial statements, technical proposal).
+2. Provide 3-4 advisory preparation checklist items (best practice project preparation tips). DO NOT label unverified documents as mandatory government requirements.
 3. Provide 2-3 specific immediate action steps before submitting.
 4. DO NOT invent deadlines or make promises of funding.
 5. Respond ONLY with valid JSON matching this schema:
 {
   "matchRationale": "<2-3 sentence clear explanation of the alignment>",
-  "requiredDocuments": ["<document 1>", "<document 2>"],
+  "suggestedPreparationChecklist": ["<advisory tip 1>", "<advisory tip 2>"],
   "actionableSteps": ["<step 1>", "<step 2>"]
 }`;
 
@@ -83,7 +86,11 @@ Instructions:
           const parsed = JSON.parse(res.text);
           return {
             matchRationale: parsed.matchRationale || `Aligned with ${program.programName} objectives.`,
-            requiredDocuments: Array.isArray(parsed.requiredDocuments) ? parsed.requiredDocuments : [],
+            suggestedPreparationChecklist: Array.isArray(parsed.suggestedPreparationChecklist)
+              ? parsed.suggestedPreparationChecklist
+              : Array.isArray(parsed.requiredDocuments)
+              ? parsed.requiredDocuments
+              : [],
             actionableSteps: Array.isArray(parsed.actionableSteps) ? parsed.actionableSteps : [],
           };
         } catch {
@@ -97,10 +104,10 @@ Instructions:
     // High-quality deterministic fallback if Gemini is offline
     return {
       matchRationale: `Company matches ${evaluation.matchedCriteria.length} verified program criteria for ${program.programName}.`,
-      requiredDocuments: [
-        'Certificate of Incorporation and corporate registration',
-        'Detailed project timeline and expenditure budget',
-        'Last 2 years financial statements or accountant review',
+      suggestedPreparationChecklist: [
+        'Organize internal project expenditure breakdown and timeline milestones',
+        'Prepare accountant-reviewed corporate financial summaries',
+        'Draft technical project abstract aligned with program objectives',
       ],
       actionableSteps: [
         `Review full eligibility guidelines at official portal: ${program.officialSourceUrl}`,

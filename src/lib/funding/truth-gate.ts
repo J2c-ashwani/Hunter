@@ -48,6 +48,51 @@ export class FundingTruthGate {
   ];
 
   /**
+   * Calculates the maximum allowed verification age based on program volatility and deadline proximity.
+   * - Deadline <= 7 days: max 24 hours
+   * - Deadline <= 30 days: max 72 hours
+   * - Rolling program: max 7 days
+   * - Tax credit / statutory program: max 30 days
+   * - Unknown / dynamic intake: max 24 hours
+   */
+  public static getAllowedFreshnessWindowMs(program: FundingProgramRecord, referenceDate: Date = new Date()): number {
+    const HOUR_MS = 60 * 60 * 1000;
+    const DAY_MS = 24 * HOUR_MS;
+
+    // 1. Imminent intake close deadline
+    if (program.intakeCloseAt) {
+      const closeTime = new Date(program.intakeCloseAt).getTime();
+      const msUntilClose = closeTime - referenceDate.getTime();
+      if (msUntilClose > 0) {
+        if (msUntilClose <= 7 * DAY_MS) {
+          return 24 * HOUR_MS; // Deadline within 7 days -> verify within 24 hours
+        }
+        if (msUntilClose <= 30 * DAY_MS) {
+          return 72 * HOUR_MS; // Deadline within 30 days -> verify within 72 hours
+        }
+      }
+    }
+
+    // 2. Tax credits & statutory programs
+    if (program.programType === 'TAX_CREDIT') {
+      return 30 * DAY_MS;
+    }
+
+    // 3. Rolling programs
+    if (program.status === 'ROLLING') {
+      return 7 * DAY_MS;
+    }
+
+    // 4. Unknown intake or dynamic programs
+    if (program.status === 'UNKNOWN') {
+      return 24 * HOUR_MS;
+    }
+
+    // Default for open programs
+    return 7 * DAY_MS;
+  }
+
+  /**
    * Evaluates a funding program record for strict truth, source integrity, and freshness.
    */
   public static evaluate(program: FundingProgramRecord, referenceDate: Date = new Date()): GateEvaluationResult {
@@ -69,14 +114,17 @@ export class FundingTruthGate {
       }
     }
 
-    // 3. Verification Freshness Check
+    // 3. Dynamic Verification Freshness Check (CEO Mandate)
+    const allowedWindowMs = this.getAllowedFreshnessWindowMs(program, referenceDate);
     const lastVerifiedTime = new Date(program.lastVerifiedAt).getTime();
     const ageMs = referenceDate.getTime() - lastVerifiedTime;
     let effectiveVerification: VerificationStatus = program.verificationStatus;
 
-    if (isNaN(lastVerifiedTime) || ageMs > this.MAX_VERIFICATION_AGE_MS) {
+    if (isNaN(lastVerifiedTime) || ageMs > allowedWindowMs) {
       effectiveVerification = 'REQUIRES_RECHECK';
-      blockReasons.push(`Verification record is older than 30 days (${Math.round(ageMs / (24 * 3600 * 1000))} days old). Status REQUIRES_RECHECK.`);
+      const maxHours = Math.round(allowedWindowMs / (3600 * 1000));
+      const ageHours = Math.round(ageMs / (3600 * 1000));
+      blockReasons.push(`Verification record is older than allowed dynamic window (${ageHours}h old vs allowed ${maxHours}h). Status REQUIRES_RECHECK.`);
     }
 
     if (program.verificationStatus === 'STALE') {

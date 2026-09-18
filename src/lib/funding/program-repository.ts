@@ -31,6 +31,12 @@ export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
       allowedPurposes: ['R&D', 'Technology', 'Innovation', 'Commercialization'],
     },
     eligibleCosts: ['Salaries and direct wages for R&D staff', 'Subcontractor fees for technical development'],
+    officialRequiredDocuments: [
+      'Federal or Provincial Articles of Incorporation',
+      'Company ownership and shareholder structure',
+      'Financial statements for past 2 years',
+      'Technical project proposal & work plan',
+    ],
     verificationStatus: 'OFFICIAL_VERIFIED',
     lastVerifiedAt: '2026-09-18T00:00:00.000Z',
   },
@@ -54,6 +60,12 @@ export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
       allowedPurposes: ['R&D', 'Clean Tech', 'Innovation'],
     },
     eligibleCosts: ['Engineering labor', 'Prototype trials', 'Environmental testing & verification'],
+    officialRequiredDocuments: [
+      'Articles of Incorporation',
+      'Clean technology technical feasibility documentation',
+      'Environmental metric or GHG reduction calculations',
+      'Financial statements for past 2 years',
+    ],
     verificationStatus: 'OFFICIAL_VERIFIED',
     lastVerifiedAt: '2026-09-18T00:00:00.000Z',
   },
@@ -75,6 +87,11 @@ export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
       allowedPurposes: ['R&D', 'Technology', 'Clean Tech', 'Engineering'],
     },
     eligibleCosts: ['Eligible R&D salaries', 'Canadian contractor fees', 'Materials consumed in experimental testing'],
+    officialRequiredDocuments: [
+      'Form T661 (Scientific Research and Experimental Development Expenditures Claim)',
+      'Schedule T2SCH31 (Investment Tax Credit - Corporations)',
+      'Contemporaneous technical timesheets and project activity records',
+    ],
     verificationStatus: 'OFFICIAL_VERIFIED',
     lastVerifiedAt: '2026-09-18T00:00:00.000Z',
   },
@@ -94,6 +111,7 @@ export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
       allowedIndustries: ['CleanTech', 'Energy', 'Agriculture', 'Clean Technology'],
     },
     eligibleCosts: ['Navigation across 16 federal departments for cleantech financing'],
+    officialRequiredDocuments: [],
     verificationStatus: 'OFFICIAL_VERIFIED',
     lastVerifiedAt: '2026-09-18T00:00:00.000Z',
   },
@@ -118,6 +136,11 @@ export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
       allowedPurposes: ['Export', 'Market Expansion', 'International Trade'],
     },
     eligibleCosts: ['International trade show attendance', 'Foreign market certifications'],
+    officialRequiredDocuments: [
+      'Certificate of Incorporation',
+      'CRA Business Number (BN9)',
+      'T2 Corporate Tax Return or audited financial statements',
+    ],
     verificationStatus: 'OFFICIAL_VERIFIED',
     lastVerifiedAt: '2026-09-18T00:00:00.000Z',
   },
@@ -138,6 +161,7 @@ export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
       targetJurisdiction: 'Canada',
     },
     eligibleCosts: ['Digital adoption plans (Historical)'],
+    officialRequiredDocuments: [],
     verificationStatus: 'OFFICIAL_VERIFIED',
     lastVerifiedAt: '2026-09-18T00:00:00.000Z',
   },
@@ -161,6 +185,11 @@ export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
       allowedPurposes: ['R&D', 'Innovation', 'Commercialization'],
     },
     eligibleCosts: ['Academic-industry collaborative R&D costs'],
+    officialRequiredDocuments: [
+      'Ontario Corporate Profile Report',
+      'Academic Partner Letter of Intent (LOI)',
+      'Milestone Project Schedule and Budget',
+    ],
     verificationStatus: 'OFFICIAL_VERIFIED',
     lastVerifiedAt: '2026-09-18T00:00:00.000Z',
   },
@@ -184,6 +213,11 @@ export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
       allowedPurposes: ['R&D', 'Technology', 'Innovation'],
     },
     eligibleCosts: ['Technical service provider and prototype testing fees in Alberta'],
+    officialRequiredDocuments: [
+      'Alberta Corporate Registry Profile',
+      'Qualified Service Provider (QSP) work scope and price quotation',
+      'Project commercialization and execution plan',
+    ],
     verificationStatus: 'OFFICIAL_VERIFIED',
     lastVerifiedAt: '2026-09-18T00:00:00.000Z',
   },
@@ -207,6 +241,11 @@ export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
       allowedPurposes: ['R&D', 'Clean Tech', 'Innovation', 'Natural Resources'],
     },
     eligibleCosts: ['Commercialization trials in British Columbia'],
+    officialRequiredDocuments: [
+      'BC Registry incorporation filing',
+      'Academic-industry consortium agreement',
+      'Project milestone schedule and matching fund confirmation',
+    ],
     verificationStatus: 'OFFICIAL_VERIFIED',
     lastVerifiedAt: '2026-09-18T00:00:00.000Z',
   },
@@ -229,6 +268,12 @@ export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
       allowedPurposes: ['R&D', 'Technology', 'Defense', 'Health', 'Clean Tech'],
     },
     eligibleCosts: ['Feasibility study and early scientific prototype development'],
+    officialRequiredDocuments: [
+      'Active SAM.gov entity registration with Unique Entity Identifier (UEI)',
+      'SBA Company Registry certification (SBIR.gov ID)',
+      'Phase I Technical Volume proposal',
+      'Detailed Cost Volume budget narrative',
+    ],
     verificationStatus: 'OFFICIAL_VERIFIED',
     lastVerifiedAt: '2026-09-18T00:00:00.000Z',
   },
@@ -239,8 +284,12 @@ export class ProgramRepository {
    * Retrieves all verified funding programs.
    * Checks the PostgreSQL funding_programs table if DATABASE_URL is configured,
    * falling back reliably to verified authoritative seed records.
+   *
+   * Enforces CEO Fail-Safe Freshness:
+   * Fallback seeds are filtered against dynamic freshness windows.
+   * Stale seeds are never returned as open funding.
    */
-  public static async getAllPrograms(): Promise<FundingProgramRecord[]> {
+  public static async getAllPrograms(referenceDate: Date = new Date()): Promise<FundingProgramRecord[]> {
     if (process.env.DATABASE_URL) {
       try {
         const { getPgPool } = await import('../db/pg');
@@ -264,6 +313,9 @@ export class ProgramRepository {
             officialSourceUrl: r.official_source_url,
             eligibilityRules: typeof r.eligibility_rules === 'string' ? JSON.parse(r.eligibility_rules) : (r.eligibility_rules || {}),
             eligibleCosts: typeof r.eligible_costs === 'string' ? JSON.parse(r.eligible_costs) : (r.eligible_costs || []),
+            officialRequiredDocuments: r.official_required_documents
+              ? (typeof r.official_required_documents === 'string' ? JSON.parse(r.official_required_documents) : r.official_required_documents)
+              : [],
             verificationStatus: r.verification_status,
             lastVerifiedAt: r.last_verified_at ? new Date(r.last_verified_at).toISOString() : new Date().toISOString(),
             sourceUpdatedAt: r.source_updated_at ? new Date(r.source_updated_at).toISOString() : undefined,
@@ -271,9 +323,22 @@ export class ProgramRepository {
           }));
         }
       } catch (err: any) {
-        console.warn('[ProgramRepository] DB query failed, using verified fallback seeds:', err.message);
+        console.warn('[ProgramRepository] DB query failed, using verified fallback seeds with freshness filter:', err.message);
       }
     }
-    return VERIFIED_FUNDING_SEEDS;
+
+    // Fail-safe freshness evaluation for fallback seeds
+    const { FundingTruthGate } = await import('./truth-gate');
+    return VERIFIED_FUNDING_SEEDS.map((seed) => {
+      const allowedWindowMs = FundingTruthGate.getAllowedFreshnessWindowMs(seed, referenceDate);
+      const verifiedAgeMs = referenceDate.getTime() - new Date(seed.lastVerifiedAt).getTime();
+      if (verifiedAgeMs > allowedWindowMs && seed.verificationStatus === 'OFFICIAL_VERIFIED') {
+        return {
+          ...seed,
+          verificationStatus: 'REQUIRES_RECHECK' as const,
+        };
+      }
+      return seed;
+    });
   }
 }

@@ -661,6 +661,7 @@ export async function initPgSchema(): Promise<void> {
         official_source_url TEXT NOT NULL,
         eligibility_rules JSONB NOT NULL DEFAULT '{}',
         eligible_costs JSONB NOT NULL DEFAULT '[]',
+        official_required_documents JSONB NOT NULL DEFAULT '[]',
         verification_status VARCHAR(32) NOT NULL DEFAULT 'OFFICIAL_VERIFIED',
         last_verified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         source_updated_at TIMESTAMPTZ,
@@ -668,6 +669,8 @@ export async function initPgSchema(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      ALTER TABLE funding_programs ADD COLUMN IF NOT EXISTS official_required_documents JSONB DEFAULT '[]';
 
       CREATE INDEX IF NOT EXISTS idx_funding_programs_status ON funding_programs(status);
       CREATE INDEX IF NOT EXISTS idx_funding_programs_type ON funding_programs(program_type);
@@ -687,6 +690,20 @@ export async function initPgSchema(): Promise<void> {
       );
       CREATE INDEX IF NOT EXISTS idx_fiq_client_type ON funding_intelligence_queries(client_type);
       CREATE INDEX IF NOT EXISTS idx_fiq_created ON funding_intelligence_queries(created_at);
+
+      CREATE TABLE IF NOT EXISTS funding_api_entitlements (
+        id VARCHAR(64) PRIMARY KEY,
+        client_name VARCHAR(255) NOT NULL,
+        key_hash VARCHAR(64) UNIQUE NOT NULL,
+        plan VARCHAR(32) NOT NULL DEFAULT 'FREE',
+        monthly_quota INTEGER NOT NULL DEFAULT 100,
+        rate_limit_per_min INTEGER NOT NULL DEFAULT 30,
+        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        billing_customer_id VARCHAR(255),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_used_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS idx_fae_key_hash ON funding_api_entitlements(key_hash);
     `);
 
     console.log('[PostgreSQL] FSI Funding Intelligence schema initialized successfully.');
@@ -867,9 +884,9 @@ export async function seedPgDatabase(): Promise<void> {
         provinces_or_states, currency, status, intake_open_at,
         intake_close_at, next_intake_known, funding_min, funding_max,
         official_source_url, eligibility_rules, eligible_costs,
-        verification_status, last_verified_at
+        official_required_documents, verification_status, last_verified_at
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
       ) ON CONFLICT (id) DO UPDATE SET
         program_name = EXCLUDED.program_name,
         provider = EXCLUDED.provider,
@@ -886,9 +903,11 @@ export async function seedPgDatabase(): Promise<void> {
         official_source_url = EXCLUDED.official_source_url,
         eligibility_rules = EXCLUDED.eligibility_rules,
         eligible_costs = EXCLUDED.eligible_costs,
+        official_required_documents = EXCLUDED.official_required_documents,
         verification_status = EXCLUDED.verification_status,
         last_verified_at = EXCLUDED.last_verified_at,
-        updated_at = NOW();
+        updated_at = NOW()
+      WHERE EXCLUDED.last_verified_at >= funding_programs.last_verified_at;
     `, [
       prog.id,
       prog.programName,
@@ -906,6 +925,7 @@ export async function seedPgDatabase(): Promise<void> {
       prog.officialSourceUrl,
       JSON.stringify(prog.eligibilityRules),
       JSON.stringify(prog.eligibleCosts),
+      JSON.stringify(prog.officialRequiredDocuments || []),
       prog.verificationStatus,
       prog.lastVerifiedAt,
     ]);

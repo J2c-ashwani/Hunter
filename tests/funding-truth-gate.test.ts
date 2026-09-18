@@ -88,15 +88,53 @@ describe('FundingTruthGate — P0-1 Integrity & Freshness Invariants', () => {
     expect(result.blockReasons.some((r) => r.includes('marked as STALE'))).toBe(true);
   });
 
-  it('flags records older than 30 days as REQUIRES_RECHECK', () => {
+  it('flags records older than dynamic window as REQUIRES_RECHECK', () => {
     const oldVerifiedProgram: FundingProgramRecord = {
       ...baseProgram,
       lastVerifiedAt: '2026-06-01T00:00:00.000Z',
     };
-    const testDate = new Date('2026-09-18T00:00:00.000Z'); // 109 days later
+    const testDate = new Date('2026-09-18T00:00:00.000Z');
     const result = FundingTruthGate.evaluate(oldVerifiedProgram, testDate);
     expect(result.canAdvertiseAsOpen).toBe(false);
     expect(result.blockReasons.some((r) => r.includes('REQUIRES_RECHECK'))).toBe(true);
+  });
+
+  it('enforces 24-hour freshness window when intake deadline is within 7 days', () => {
+    const nearDeadlineProgram: FundingProgramRecord = {
+      ...baseProgram,
+      intakeCloseAt: '2026-09-21T00:00:00.000Z', // 3 days from reference
+      lastVerifiedAt: '2026-09-16T12:00:00.000Z', // 36 hours before reference (> 24h)
+    };
+    const testDate = new Date('2026-09-18T00:00:00.000Z');
+    const result = FundingTruthGate.evaluate(nearDeadlineProgram, testDate);
+    expect(result.canAdvertiseAsOpen).toBe(false);
+    expect(result.blockReasons.some((r) => r.includes('REQUIRES_RECHECK'))).toBe(true);
+    expect(result.blockReasons.some((r) => r.includes('allowed 24h'))).toBe(true);
+  });
+
+  it('enforces 72-hour freshness window when intake deadline is within 30 days', () => {
+    const mediumDeadlineProgram: FundingProgramRecord = {
+      ...baseProgram,
+      intakeCloseAt: '2026-10-05T00:00:00.000Z', // 17 days from reference
+      lastVerifiedAt: '2026-09-13T00:00:00.000Z', // 120 hours before reference (> 72h)
+    };
+    const testDate = new Date('2026-09-18T00:00:00.000Z');
+    const result = FundingTruthGate.evaluate(mediumDeadlineProgram, testDate);
+    expect(result.canAdvertiseAsOpen).toBe(false);
+    expect(result.blockReasons.some((r) => r.includes('REQUIRES_RECHECK'))).toBe(true);
+    expect(result.blockReasons.some((r) => r.includes('allowed 72h'))).toBe(true);
+  });
+
+  it('allows 30-day freshness window for statutory TAX_CREDIT programs', () => {
+    const taxCreditProgram: FundingProgramRecord = {
+      ...baseProgram,
+      programType: 'TAX_CREDIT',
+      status: 'ROLLING',
+      lastVerifiedAt: '2026-08-25T00:00:00.000Z', // 24 days old (<= 30d)
+    };
+    const testDate = new Date('2026-09-18T00:00:00.000Z');
+    const result = FundingTruthGate.evaluate(taxCreditProgram, testDate);
+    expect(result.canAdvertiseAsOpen).toBe(true);
   });
 
   it('correctly classifies ADVISORY_RESOURCE as non-grant advisory', () => {

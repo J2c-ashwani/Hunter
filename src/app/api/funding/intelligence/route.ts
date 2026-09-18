@@ -170,10 +170,10 @@ export async function POST(req: NextRequest) {
     if (gate.canAdvertiseAsOpen) {
       if (ruleEval.eligibility !== 'RULE_INELIGIBLE') {
         let matchRationale = `Matches ${ruleEval.matchedCriteria.length} verified criteria for ${prog.programName}.`;
-        let requiredDocuments = [
-          'Articles of Incorporation',
-          'Detailed Project Budget & Work Plan',
-          'Past 2 Years Financial Statements',
+        let suggestedPreparationChecklist: string[] = [
+          'Organize internal project expenditure breakdown and timeline milestones',
+          'Prepare accountant-reviewed corporate financial summaries',
+          'Draft technical project abstract aligned with program objectives',
         ];
 
         // Only invoke Gemini for authenticated/paid tier
@@ -181,12 +181,16 @@ export async function POST(req: NextRequest) {
           try {
             const explanation = await ExplanationEngine.explainMatch(profile, prog, ruleEval);
             matchRationale = explanation.matchRationale;
-            requiredDocuments = explanation.requiredDocuments;
+            suggestedPreparationChecklist = explanation.suggestedPreparationChecklist;
             geminiSpendCount++;
           } catch {
             // Keep deterministic fallback
           }
         }
+
+        const hasOfficialDocs = Array.isArray(prog.officialRequiredDocuments) && prog.officialRequiredDocuments.length > 0;
+        const documentationStatus = hasOfficialDocs ? 'OFFICIALLY_SPECIFIED' as const : 'NOT_SPECIFIED_BY_SOURCE' as const;
+        const requiredDocuments = hasOfficialDocs ? (prog.officialRequiredDocuments || []) : [];
 
         matchedOpportunities.push({
           programId: prog.id,
@@ -206,7 +210,9 @@ export async function POST(req: NextRequest) {
           officialSourceUrl: prog.officialSourceUrl,
           lastVerifiedAt: prog.lastVerifiedAt,
           matchRationale,
+          documentationStatus,
           requiredDocuments,
+          suggestedPreparationChecklist,
           recommendedNextAction: ruleEval.recommendedNextAction,
         });
       }
@@ -229,6 +235,9 @@ export async function POST(req: NextRequest) {
           officialSourceUrl: prog.officialSourceUrl,
           lastVerifiedAt: prog.lastVerifiedAt,
           matchRationale: 'Official non-funding government navigation and advisory resource.',
+          documentationStatus: 'NOT_SPECIFIED_BY_SOURCE',
+          requiredDocuments: [],
+          suggestedPreparationChecklist: ['Consult official advisor for intake window readiness'],
           recommendedNextAction: ruleEval.recommendedNextAction,
         });
       }
@@ -250,6 +259,9 @@ export async function POST(req: NextRequest) {
         officialSourceUrl: prog.officialSourceUrl,
         lastVerifiedAt: prog.lastVerifiedAt,
         deadline: prog.intakeCloseAt,
+        documentationStatus: 'NOT_SPECIFIED_BY_SOURCE',
+        requiredDocuments: [],
+        suggestedPreparationChecklist: [],
         recommendedNextAction: prog.nextIntakeKnown
           ? `Intake currently closed. Next known status: ${prog.nextIntakeKnown}`
           : 'Intake is closed. Monitor official portal for new window announcements.',

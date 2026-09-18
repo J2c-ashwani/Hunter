@@ -69,6 +69,7 @@ export interface FundingProgramRecord {
   officialSourceUrl: string;
   eligibilityRules: EligibilityRules;
   eligibleCosts: string[];
+  officialRequiredDocuments?: string[]; // Authoritative documents explicitly required by official portal
   verificationStatus: VerificationStatus;
   lastVerifiedAt: string;
   sourceUpdatedAt?: string;
@@ -110,7 +111,9 @@ export interface MatchedOpportunity {
   officialSourceUrl: string;
   lastVerifiedAt: string;
   matchRationale?: string;       // Natural-language synthesis from Gemini/rules
-  requiredDocuments?: string[];
+  documentationStatus: 'OFFICIALLY_SPECIFIED' | 'NOT_SPECIFIED_BY_SOURCE';
+  requiredDocuments: string[];    // Authoritative ONLY from official government source
+  suggestedPreparationChecklist: string[]; // Advisory preparation guidance, never presented as legal requirement
   recommendedNextAction: string;
 }
 
