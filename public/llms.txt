@@ -57,6 +57,34 @@ or:
 }
 ```
 
+### Capability: FSI Funding Intelligence Engine
+Deterministic eligibility evaluation, verified grant matching, and AI evidence synthesis for North American innovation grants, tax credits, and public contributions.
+
+- **Endpoint**: `POST https://hunter-eight-ashy.vercel.app/api/funding/intelligence`
+- **Free Anonymous Tier**: Max 3 deterministic matches, zero compute spend, rate limited.
+- **Enterprise Authenticated Tier**: Unlimited matches, complete AI synthesis with documentation checklist (`x-api-key`).
+- **Apify Actor Storefront**: Pay-per-event execution at `https://apify.com/store/fsi-funding-intelligence`.
+
+#### Request Payload
+```json
+{
+  "country": "Canada",
+  "stateOrProvince": "ON",
+  "industry": "CleanTech",
+  "businessStage": "Growth",
+  "employeeCount": 25,
+  "isForProfit": true,
+  "isIncorporated": true,
+  "operatingYears": 3,
+  "fundingPurpose": "R&D",
+  "fundingAmountNeeded": 250000,
+  "companyDescription": "Developing next-generation AI energy optimization microcontrollers."
+}
+```
+
+---
+
 ## Documentation & Specs
 - Nevermined Guide: https://hunter-eight-ashy.vercel.app/nevermined.md
 - OpenAPI Specification: https://hunter-eight-ashy.vercel.app/api/paid/openapi.json
+- Funding Intelligence API: https://hunter-eight-ashy.vercel.app/api/funding/intelligence

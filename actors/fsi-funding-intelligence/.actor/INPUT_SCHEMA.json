@@ -1,0 +1,95 @@
+{
+  "title": "FSI Funding Intelligence Engine Input Schema",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "country": {
+      "title": "Country of Incorporation / Operations",
+      "type": "string",
+      "description": "Primary country where the applicant business is incorporated and operates.",
+      "editor": "select",
+      "enum": ["Canada", "United States", "Other"],
+      "default": "Canada"
+    },
+    "stateOrProvince": {
+      "title": "Province or State Code",
+      "type": "string",
+      "description": "Two-letter province or state code (e.g., ON, BC, AB, QC, CA, NY, TX).",
+      "editor": "textfield",
+      "default": "ON"
+    },
+    "industry": {
+      "title": "Primary Industry / Sector",
+      "type": "string",
+      "description": "Core industry vertical (e.g., CleanTech, AI/Software, LifeSciences, Manufacturing, Agriculture).",
+      "editor": "textfield",
+      "default": "CleanTech"
+    },
+    "businessStage": {
+      "title": "Business Stage",
+      "type": "string",
+      "description": "Development stage of the company.",
+      "editor": "select",
+      "enum": ["Idea", "Early Stage", "Growth", "Established"],
+      "default": "Growth"
+    },
+    "employeeCount": {
+      "title": "Full-Time Employee Count (FTE)",
+      "type": "integer",
+      "description": "Number of full-time equivalent employees currently on payroll.",
+      "editor": "number",
+      "default": 15
+    },
+    "isForProfit": {
+      "title": "For-Profit Commercial Enterprise",
+      "type": "boolean",
+      "description": "Select true if the business operates on a for-profit commercial basis.",
+      "default": true
+    },
+    "isIncorporated": {
+      "title": "Legally Incorporated",
+      "type": "boolean",
+      "description": "Select true if the company is legally incorporated at federal, provincial, or state level.",
+      "default": true
+    },
+    "operatingYears": {
+      "title": "Years in Active Operation",
+      "type": "integer",
+      "description": "Number of full years the enterprise has been operational.",
+      "editor": "number",
+      "default": 2
+    },
+    "fundingPurpose": {
+      "title": "Primary Purpose of Funding",
+      "type": "string",
+      "description": "Core expenditure category needed (e.g., R&D, Clean Tech, Export, Hiring, Commercialization, Capital Equipment).",
+      "editor": "textfield",
+      "default": "R&D"
+    },
+    "fundingAmountNeeded": {
+      "title": "Funding Amount Needed ($)",
+      "type": "integer",
+      "description": "Target capital requirement in local currency (CAD or USD).",
+      "editor": "number",
+      "default": 250000
+    },
+    "companyDescription": {
+      "title": "Company & Project Summary",
+      "type": "string",
+      "description": "Brief technical summary of company activities, innovations, and upcoming project expenditures.",
+      "editor": "textarea",
+      "default": "Clean technology developer building high-efficiency building energy management controllers."
+    },
+    "generateDeepReport": {
+      "title": "Generate Deep Assessment & Checklist ($1.50)",
+      "type": "boolean",
+      "description": "When enabled, synthesizes complete tailored match rationale and official document checklists via AI evidence engine.",
+      "default": true
+    }
+  },
+  "required": [
+    "country",
+    "industry",
+    "fundingPurpose"
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "actorSpecification": 1,
+  "fields": {
+    "programId": {
+      "type": "string",
+      "description": "Unique identifier of the funding program"
+    },
+    "programName": {
+      "type": "string",
+      "description": "Official title of the program"
+    },
+    "provider": {
+      "type": "string",
+      "description": "Funding agency or government department"
+    },
+    "programType": {
+      "type": "string",
+      "description": "Taxonomy classification (GRANT, CONTRIBUTION, TAX_CREDIT, etc.)"
+    },
+    "status": {
+      "type": "string",
+      "description": "Intake status (OPEN, ROLLING, CLOSED, etc.)"
+    },
+    "fundingMin": {
+      "type": "number",
+      "description": "Minimum award amount"
+    },
+    "fundingMax": {
+      "type": "number",
+      "description": "Maximum award amount"
+    },
+    "currency": {
+      "type": "string",
+      "description": "Award currency (CAD or USD)"
+    },
+    "fitScore": {
+      "type": "number",
+      "description": "Deterministic fit score (0-100)"
+    },
+    "eligibility": {
+      "type": "string",
+      "description": "Eligibility evaluation result"
+    },
+    "matchedCriteria": {
+      "type": "array",
+      "description": "List of confirmed eligibility criteria"
+    },
+    "unverifiedCriteria": {
+      "type": "array",
+      "description": "Criteria requiring further company confirmation"
+    },
+    "officialSourceUrl": {
+      "type": "string",
+      "description": "Authoritative government domain URL"
+    },
+    "matchRationale": {
+      "type": "string",
+      "description": "Evidence synthesis and rationale"
+    },
+    "requiredDocuments": {
+      "type": "array",
+      "description": "Document checklist for application"
+    },
+    "recommendedNextAction": {
+      "type": "string",
+      "description": "Next actionable recommendation"
+    }
+  }
+}

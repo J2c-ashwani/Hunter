@@ -1,0 +1,21 @@
+{
+  "actorSpecification": 1,
+  "name": "fsi-funding-intelligence",
+  "title": "FSI Funding Intelligence Engine",
+  "description": "Deterministic eligibility evaluation, verified grant matching, and AI evidence synthesis for North American innovation grants, tax credits, and public contributions.",
+  "version": "1.0.0",
+  "meta": {
+    "templateId": "ts-start"
+  },
+  "input": "./INPUT_SCHEMA.json",
+  "output": "./OUTPUT_SCHEMA.json",
+  "dataset": "./DATASET_SCHEMA.json",
+  "pricing": {
+    "pricingModel": "PAY_PER_EVENT"
+  },
+  "categories": [
+    "AI",
+    "BUSINESS",
+    "DEVELOPER_TOOLS"
+  ]
+}

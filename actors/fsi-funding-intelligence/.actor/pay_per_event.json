@@ -1,0 +1,15 @@
+{
+  "actorSpecification": 1,
+  "events": {
+    "verified-opportunity-match": {
+      "eventTitle": "Verified Opportunity Match",
+      "eventDescription": "Charged only after a verified, active funding opportunity is evaluated, matches corporate profile, passes TruthGate, and is stored in output dataset.",
+      "eventPriceUsd": 0.15
+    },
+    "deep-funding-assessment": {
+      "eventTitle": "Deep Funding Assessment Report",
+      "eventDescription": "Charged when a full synthesized funding report with AI evidence checklists and actionable application roadmap is generated.",
+      "eventPriceUsd": 1.50
+    }
+  }
+}

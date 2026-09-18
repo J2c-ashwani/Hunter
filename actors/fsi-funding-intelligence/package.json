@@ -1,0 +1,19 @@
+{
+  "name": "fsi-funding-intelligence-actor",
+  "version": "1.0.0",
+  "description": "Deterministic eligibility evaluation and AI evidence synthesis for North American public grants and contributions.",
+  "main": "dist/main.js",
+  "scripts": {
+    "start": "node dist/main.js",
+    "build": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "apify": "^3.2.6",
+    "crawlee": "^3.12.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "typescript": "^5.7.3"
+  }
+}

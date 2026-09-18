@@ -10,6 +10,7 @@
  */
 
 import { Pool } from 'pg';
+import { VERIFIED_FUNDING_SEEDS } from '../funding/program-repository';
 
 let poolInstance: Pool | null = null;
 
@@ -638,6 +639,58 @@ export async function initPgSchema(): Promise<void> {
 
     console.log('[PostgreSQL] Sales Engine schema initialized successfully.');
 
+    // ══════════════════════════════════════════════════════════════════
+    // FSI FUNDING INTELLIGENCE ENGINE SCHEMA
+    // Database-backed versioned funding program registry & telemetry
+    // ══════════════════════════════════════════════════════════════════
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS funding_programs (
+        id VARCHAR(64) PRIMARY KEY,
+        program_name VARCHAR(255) NOT NULL,
+        provider VARCHAR(255) NOT NULL,
+        program_type VARCHAR(32) NOT NULL,
+        jurisdiction VARCHAR(64) NOT NULL,
+        provinces_or_states JSONB,
+        currency VARCHAR(8) NOT NULL DEFAULT 'CAD',
+        status VARCHAR(32) NOT NULL,
+        intake_open_at TIMESTAMPTZ,
+        intake_close_at TIMESTAMPTZ,
+        next_intake_known TEXT,
+        funding_min NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        funding_max NUMERIC(12, 2) NOT NULL DEFAULT 0,
+        official_source_url TEXT NOT NULL,
+        eligibility_rules JSONB NOT NULL DEFAULT '{}',
+        eligible_costs JSONB NOT NULL DEFAULT '[]',
+        verification_status VARCHAR(32) NOT NULL DEFAULT 'OFFICIAL_VERIFIED',
+        last_verified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source_updated_at TIMESTAMPTZ,
+        source_hash VARCHAR(64),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_funding_programs_status ON funding_programs(status);
+      CREATE INDEX IF NOT EXISTS idx_funding_programs_type ON funding_programs(program_type);
+      CREATE INDEX IF NOT EXISTS idx_funding_programs_jurisdiction ON funding_programs(jurisdiction);
+      CREATE INDEX IF NOT EXISTS idx_funding_programs_verification ON funding_programs(verification_status);
+
+      CREATE TABLE IF NOT EXISTS funding_intelligence_queries (
+        id VARCHAR(64) PRIMARY KEY,
+        client_type VARCHAR(32) NOT NULL,
+        company_profile JSONB NOT NULL,
+        matches_count INTEGER NOT NULL DEFAULT 0,
+        gemini_called BOOLEAN NOT NULL DEFAULT FALSE,
+        cost_usd NUMERIC(8, 4) NOT NULL DEFAULT 0,
+        revenue_usd NUMERIC(8, 4) NOT NULL DEFAULT 0,
+        ip_hash VARCHAR(64),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_fiq_client_type ON funding_intelligence_queries(client_type);
+      CREATE INDEX IF NOT EXISTS idx_fiq_created ON funding_intelligence_queries(created_at);
+    `);
+
+    console.log('[PostgreSQL] FSI Funding Intelligence schema initialized successfully.');
+
   } finally {
     client.release();
   }
@@ -802,4 +855,61 @@ export async function seedPgDatabase(): Promise<void> {
   `);
 
   console.log('[PostgreSQL] Sales Engine seed complete (DRY_RUN mode).');
+
+  // ══════════════════════════════════════════════════════════════════
+  // FSI FUNDING INTELLIGENCE SEED DATA
+  // Authoritative verified funding programs
+  // ══════════════════════════════════════════════════════════════════
+  for (const prog of VERIFIED_FUNDING_SEEDS) {
+    await pool.query(`
+      INSERT INTO funding_programs (
+        id, program_name, provider, program_type, jurisdiction,
+        provinces_or_states, currency, status, intake_open_at,
+        intake_close_at, next_intake_known, funding_min, funding_max,
+        official_source_url, eligibility_rules, eligible_costs,
+        verification_status, last_verified_at
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
+      ) ON CONFLICT (id) DO UPDATE SET
+        program_name = EXCLUDED.program_name,
+        provider = EXCLUDED.provider,
+        program_type = EXCLUDED.program_type,
+        jurisdiction = EXCLUDED.jurisdiction,
+        provinces_or_states = EXCLUDED.provinces_or_states,
+        currency = EXCLUDED.currency,
+        status = EXCLUDED.status,
+        intake_open_at = EXCLUDED.intake_open_at,
+        intake_close_at = EXCLUDED.intake_close_at,
+        next_intake_known = EXCLUDED.next_intake_known,
+        funding_min = EXCLUDED.funding_min,
+        funding_max = EXCLUDED.funding_max,
+        official_source_url = EXCLUDED.official_source_url,
+        eligibility_rules = EXCLUDED.eligibility_rules,
+        eligible_costs = EXCLUDED.eligible_costs,
+        verification_status = EXCLUDED.verification_status,
+        last_verified_at = EXCLUDED.last_verified_at,
+        updated_at = NOW();
+    `, [
+      prog.id,
+      prog.programName,
+      prog.provider,
+      prog.programType,
+      prog.jurisdiction,
+      prog.provincesOrStates ? JSON.stringify(prog.provincesOrStates) : null,
+      prog.currency,
+      prog.status,
+      prog.intakeOpenAt || null,
+      prog.intakeCloseAt || null,
+      prog.nextIntakeKnown || null,
+      prog.fundingMin,
+      prog.fundingMax,
+      prog.officialSourceUrl,
+      JSON.stringify(prog.eligibilityRules),
+      JSON.stringify(prog.eligibleCosts),
+      prog.verificationStatus,
+      prog.lastVerifiedAt,
+    ]);
+  }
+
+  console.log('[PostgreSQL] FSI Funding Intelligence seed complete.');
 }

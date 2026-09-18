@@ -1,0 +1,17 @@
+{
+  "actorSpecification": 1,
+  "fields": {
+    "report": {
+      "type": "object",
+      "description": "The complete structured funding intelligence assessment report"
+    },
+    "matchedCount": {
+      "type": "integer",
+      "description": "Number of verified open funding programs matching profile"
+    },
+    "summary": {
+      "type": "string",
+      "description": "Executive summary of actionable opportunities"
+    }
+  }
+}
