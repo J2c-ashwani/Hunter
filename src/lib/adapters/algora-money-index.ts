@@ -25,32 +25,48 @@ export class AlgoraMoneyIndexAdapter extends BaseSourceAdapter {
     'openpipe',
     'calcom',
     'coollabsio',
+    'drizzle-team',
+    'elysiajs',
+    'onyx-dot-app',
+    'reorproject',
+    'revertinc',
+    'getdozer',
   ];
 
   public async discoverCandidates(): Promise<SourceCandidate[]> {
     const candidates: SourceCandidate[] = [];
     const activeOrgs = new Set<string>(AlgoraMoneyIndexAdapter.SEED_ORGS);
 
-    // 1. Fetch main bounties page to discover active orgs
-    try {
-      const mainRes = await SafeHttpClient.safeFetch('https://algora.io/bounties', { timeoutMs: 8000 });
-      if (mainRes.ok && mainRes.text) {
-        // Scrape orgs from href="/orgname/bounties" or similar
-        const orgMatches = Array.from(mainRes.text.matchAll(/href="\/([a-zA-Z0-9_-]+)\/bounties"/g));
-        for (const match of orgMatches) {
-          activeOrgs.add(match[1].toLowerCase());
-        }
-      }
-    } catch (err) {
-      console.warn('[AlgoraMoneyIndex] Error scraping main bounties page:', err);
-    }
-
     const githubHeaders: Record<string, string> = {
-      'User-Agent': 'ResilientPasteur-FundedWorkHunter/1.0',
+      'User-Agent': 'ResilientPasteur-FundedWorkHunter/2.0',
       Accept: 'application/vnd.github+json',
     };
     if (process.env.GITHUB_TOKEN) {
       githubHeaders['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
+    }
+
+    // 1. Dynamic Ecosystem Discovery: Query GitHub for issues where Algora bot participates
+    try {
+      const discoveryQueries = [
+        'commenter:algora-pbc is:issue is:open sort:updated-desc',
+        '"console.algora.io/bounties" is:issue is:open sort:updated-desc',
+      ];
+
+      for (const q of discoveryQueries) {
+        const searchUrl = `https://api.github.com/search/issues?q=${encodeURIComponent(q)}&per_page=30`;
+        const searchRes = await SafeHttpClient.safeFetch(searchUrl, { headers: githubHeaders, timeoutMs: 6000 });
+        if (searchRes.ok && searchRes.text) {
+          const searchData = JSON.parse(searchRes.text);
+          for (const item of searchData.items || []) {
+            const parts = item.html_url?.match(/github\.com\/([^\/]+)\/([^\/]+)\/issues\/(\d+)/);
+            if (parts) {
+              activeOrgs.add(parts[1].toLowerCase());
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[AlgoraMoneyIndex] Dynamic ecosystem search error:', err);
     }
 
     // 2. Fetch structured bounties for each org via AlgoraApiClient (SDK + structured fallback)
