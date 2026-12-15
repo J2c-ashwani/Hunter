@@ -72,7 +72,7 @@ export class SuperteamClient {
     username: string;
     fingerprint: string;
   }> {
-    const existingApiKey = CredentialVault.getSecret('SUPERTEAM_API_KEY');
+    const existingApiKey = process.env.SUPERTEAM_API_KEY || CredentialVault.getSecret('SUPERTEAM_API_KEY');
     const existingAgentId = process.env.SUPERTEAM_AGENT_ID || CredentialVault.getSecret('SUPERTEAM_AGENT_ID');
     const existingUsername = process.env.SUPERTEAM_USERNAME || CredentialVault.getSecret('SUPERTEAM_USERNAME');
 
@@ -143,7 +143,7 @@ export class SuperteamClient {
    * Get active authorization token.
    */
   private static getAuthToken(): string {
-    const key = CredentialVault.getSecret('SUPERTEAM_API_KEY');
+    const key = process.env.SUPERTEAM_API_KEY || CredentialVault.getSecret('SUPERTEAM_API_KEY');
     if (!key) {
       throw new Error('Superteam API key is not configured. Call ensureAgentRegistered() first.');
     }

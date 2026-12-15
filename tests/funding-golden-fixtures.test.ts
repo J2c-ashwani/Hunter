@@ -338,7 +338,8 @@ describe('20 Golden Fixtures & Trap Tests (CEO Mandates)', () => {
 
   it('Fixture 22 [Database Fallback Fail-Safe Freshness]: Seeds older than dynamic freshness window are marked REQUIRES_RECHECK', async () => {
     // Reference date 40 days after seed verification
-    const futureDate = new Date('2026-10-30T00:00:00.000Z');
+    const baseVerifiedAt = Date.parse(VERIFIED_FUNDING_SEEDS[0].lastVerifiedAt);
+    const futureDate = new Date(baseVerifiedAt + 40 * 24 * 60 * 60 * 1000);
     const programs = await ProgramRepository.getAllPrograms(futureDate);
 
     // Dynamic programs should be marked REQUIRES_RECHECK on stale fallback

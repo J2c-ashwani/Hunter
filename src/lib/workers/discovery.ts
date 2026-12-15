@@ -27,13 +27,14 @@ import { OwnerProfile, Opportunity, PriorityTier, UrgencyLevel, PayoutMethodType
 import { randomUUID } from 'crypto';
 
 export class DiscoveryWorker {
-  // Active payable revenue sources only (FTC, free-tier rebates, microtasks, generic CVEs segregated to intelligence/cost savings)
+  // Active payable revenue sources only (legacy Algora wound down; re-enable only with ENABLE_LEGACY_ALGORA=true)
   private adapters = [
     new SuperteamEarnAdapter(),
     new IssueHuntAdapter(),
     new MultiPlatformBountyAdapter(),
-    new AlgoraMoneyIndexAdapter(),
-    new AlgoraFundedIssueAdapter(),
+    ...(process.env.ENABLE_LEGACY_ALGORA === 'true'
+      ? [new AlgoraMoneyIndexAdapter(), new AlgoraFundedIssueAdapter()]
+      : []),
     new BountyAdapter(),
     new CompetitionAdapter(),
   ];

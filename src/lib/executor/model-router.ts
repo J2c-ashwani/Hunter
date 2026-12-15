@@ -45,19 +45,20 @@ export class ModelRouter {
     'gemini-3.1-pro-preview': { inputPer1M: 1.25, outputPer1M: 10.00 },
   };
 
-  // Primary model tiers: Prioritizes active, unthrottled models with high quotas
+  // Primary model tiers: Prioritizes active, verified GA & Flash models
   private static readonly CODING_TIER = [
+    'gemini-2.5-flash',
+    'gemini-3.5-flash',
     'gemini-3.6-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
     'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
     'gemini-3.7-flash',
   ];
 
   private static readonly CRITIC_TIER = [
+    'gemini-2.5-flash',
+    'gemini-3.5-flash',
     'gemini-3.6-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
     'gemini-3.1-pro-preview',
     'gemini-3.8-flash',
   ];

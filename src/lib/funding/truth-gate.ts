@@ -39,12 +39,17 @@ export class FundingTruthGate {
     /(^|\.)tradecommissioner\.gc\.ca$/i,
     /(^|\.)nrc-cnrc\.gc\.ca$/i,
     /(^|\.)nrc\.canada\.ca$/i,
+    /(^|\.)feddevontario\.gc\.ca$/i,
     /(^|\.)mitacs\.ca$/i,
+    /(^|\.)bdc\.ca$/i,
+    /(^|\.)investquebec\.com$/i,
     /(^|\.)oc-innovation\.ca$/i,
     /(^|\.)albertainnovates\.ca$/i,
     /(^|\.)innovatebc\.ca$/i,
     /(^|\.)sbir\.gov$/i,
     /(^|\.)grants\.gov$/i,
+    /(^|\.)nsf\.gov$/i,
+    /(^|\.)energy\.gov$/i,
   ];
 
   /**

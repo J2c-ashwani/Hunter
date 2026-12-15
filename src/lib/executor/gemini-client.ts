@@ -46,9 +46,11 @@ export class GeminiClient {
     'gemini-3.1-pro-preview': 10.00,
   };
 
-  // Free-tier pacing: enforce minimum interval between LLM calls to stay within 20 RPM free ceiling
+  // Dynamic pacing: paid tier uses 300ms interval; free tier enforces 4s safety buffer
   private static lastRequestTimestamp = 0;
-  private static readonly MIN_REQUEST_INTERVAL_MS = 6000; // 6s between calls to guarantee <= 10 RPM free tier safety
+  private static getMinRequestIntervalMs(): number {
+    return process.env.GEMINI_TIER === 'paid' || process.env.GEMINI_PAID === 'true' ? 300 : 4000;
+  }
 
   // Cumulative cost tracker for the current process lifetime
   private static cumulativeCostUsd = 0;
@@ -183,11 +185,12 @@ export class GeminiClient {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${currentModel}:generateContent?key=${geminiKey}`;
 
       try {
-        // Free-tier pacing: ensure at least 4s between consecutive requests
+        // Pacing guard between consecutive requests
         const now = Date.now();
+        const minInterval = this.getMinRequestIntervalMs();
         const elapsed = now - this.lastRequestTimestamp;
-        if (elapsed < this.MIN_REQUEST_INTERVAL_MS) {
-          await new Promise((r) => setTimeout(r, this.MIN_REQUEST_INTERVAL_MS - elapsed));
+        if (elapsed < minInterval) {
+          await new Promise((r) => setTimeout(r, minInterval - elapsed));
         }
         this.lastRequestTimestamp = Date.now();
 

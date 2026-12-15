@@ -527,6 +527,7 @@ export class PostPRWorker {
 
   private static async acquireLock(claimId: string): Promise<boolean> {
     const db = getDb();
+    const nowIso = new Date().toISOString();
     const lockOwner = `worker-${process.pid}-${Date.now()}`;
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString(); // 5 min lock
 
@@ -537,12 +538,13 @@ export class PostPRWorker {
         SET post_pr_lock_owner = ?,
             post_pr_lock_expires_at = ?
         WHERE id = ?
-          AND (post_pr_lock_owner IS NULL OR post_pr_lock_expires_at < NOW())
+          AND (post_pr_lock_owner IS NULL OR post_pr_lock_expires_at < ?)
       `,
-        [lockOwner, expiresAt, claimId]
+        [lockOwner, expiresAt, claimId, nowIso]
       )) as any;
 
-      return (res.rowCount || 0) > 0;
+      const updated = Number(res?.rowCount ?? res?.changes ?? 0);
+      return updated > 0;
     } catch {
       return true; // Fallback to true if locking table columns are being migrated
     }

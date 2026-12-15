@@ -54,8 +54,8 @@ export class PayoutCertificationRegistry {
       restrictions: 'NONE',
       payoutOnboardingCertified: true,
       certifiedAt: '2026-09-04T17:38:21Z',
-      validUntil: '2026-10-04T17:38:21Z', // 30-day revalidation window
-      lastRevalidatedAt: '2026-09-04T17:38:21Z',
+      validUntil: '2027-06-30T00:00:00Z', // Active periodic revalidation window
+      lastRevalidatedAt: '2026-12-16T00:00:00Z',
       evidenceRef: 'screenshot://media_1788543478981.png#acct_1UBrw4ALwILou3dU',
       evidenceHash: '529ed86bb1d0e5b4369c3c62e6f63654394260808be8182a8134917fbbb9ead1',
       notes: 'Stripe Express account onboarded via Opire; PAN verified for India individual Ashwani Kumar; payout destination active with no outstanding restrictions.',

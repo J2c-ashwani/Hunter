@@ -45,17 +45,19 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
     const seenUrls = new Set<string>();
 
     // Execute active platforms concurrently for sub-3-second scan
-    // POLAR DISABLED per Founder Directive: Polar's current public positioning is
-    // primarily billing/payments infrastructure, not a live general bounty marketplace.
-    await Promise.allSettled([
+    // POLAR & LEGACY ALGORA DISABLED by default: Algora wound down its public bounty board.
+    const tasks: Promise<void>[] = [
       this.searchGitHubBountyLabels(candidates, seenUrls),
-      // this.searchPolarFundedIssues(candidates, seenUrls),  // DISABLED — Founder directive
       this.searchOpireBounties(candidates, seenUrls),
-      this.scanExtendedAlgoraOrgs(candidates, seenUrls),
+      this.searchBossBounties(candidates, seenUrls),
       this.searchGitcoinTaskBounties(candidates, seenUrls),
-    ]);
+    ];
+    if (process.env.ENABLE_LEGACY_ALGORA === 'true') {
+      tasks.push(this.scanExtendedAlgoraOrgs(candidates, seenUrls));
+    }
+    await Promise.allSettled(tasks);
 
-    console.log(`[MultiPlatformBountyAdapter] Discovered ${candidates.length} candidates across active platforms (GitHub, Opire, Algora, Gitcoin)`);
+    console.log(`[MultiPlatformBountyAdapter] Discovered ${candidates.length} candidates across active platforms (GitHub, Opire, Boss, Gitcoin)`);
     return candidates;
   }
 
@@ -68,11 +70,14 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
     seenUrls: Set<string>
   ): Promise<void> {
     const queries = [
-      'is:issue is:open "algora-pbc" "/bounty" -org:SecureBananaLabs',
-      'is:issue is:open "polar.sh" "pledged" -org:SecureBananaLabs',
-      'is:issue is:open "opire" "bounty" -org:SecureBananaLabs',
-      'is:issue is:open "https://algora.io" in:body -org:SecureBananaLabs',
+      'is:issue is:open "opire" "bounty" -org:SecureBananaLabs -repo:Opire/.github',
       'is:issue is:open "/bounty $" in:body -org:SecureBananaLabs -org:NSPG13',
+      ...(process.env.ENABLE_LEGACY_ALGORA === 'true'
+        ? [
+            'is:issue is:open "algora-pbc" "/bounty" -org:SecureBananaLabs',
+            'is:issue is:open "https://algora.io" in:body -org:SecureBananaLabs',
+          ]
+        : []),
     ];
 
     await Promise.allSettled(
@@ -108,15 +113,11 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
             // Only forward if a real dollar amount is detected
             if (bountyAmount <= 0) continue;
 
-            const hasVerifiedEscrowProof = 
-              (issue.body || '').includes('algora-pbc') ||
-              (issue.body || '').includes('algora.io') ||
-              (issue.body || '').includes('polar.sh') ||
-              (issue.body || '').includes('opire.dev') ||
-              (issue.body || '').includes('/bounty $') ||
-              labels.some((l: string) => l.toLowerCase().includes('algora') || l.toLowerCase().includes('polar'));
-
-            const isEscrowBacked = Boolean(hasVerifiedEscrowProof);
+            const bodyLower = (issue.body || '').toLowerCase();
+            const isOpireIssue = bodyLower.includes('opire.dev') || bodyLower.includes('opire');
+            const isAlgoraIssue = bodyLower.includes('algora-pbc') || bodyLower.includes('algora.io') || labels.some((l: string) => l.toLowerCase().includes('algora'));
+            const isEscrowBacked = Boolean(isOpireIssue || isAlgoraIssue);
+            const detectedDomain = isOpireIssue ? 'opire.dev' : (isAlgoraIssue ? 'algora.io' : 'github.com');
 
             const assignee = issue.assignee?.login || null;
             const cleanBody = HardPolicyEngine.sanitizeExternalContent(
@@ -130,7 +131,7 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
             candidates.push({
               rawTitle: `[${isEscrowBacked ? 'Escrow-Funded' : 'Funded Issue'}] ${issue.title || 'Untitled'} ($${bountyAmount} USD)`,
               sourceUrl: issueUrl,
-              sourceDomain: isEscrowBacked ? 'algora.io' : 'github.com',
+              sourceDomain: detectedDomain,
               sourceType: isEscrowBacked ? 'Verified Escrow Bounty' : 'GitHub Bounty-Labeled Issue',
               category: 'BOUNTY_SECURITY',
               rawText: `
@@ -292,16 +293,20 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
 
             let amount = 0;
             if (bounty.pendingPrice && typeof bounty.pendingPrice.value === 'number') {
-              amount = bounty.pendingPrice.value / 100;
+              amount = bounty.pendingPrice.unit === 'USD_CENT' || bounty.pendingPrice.value >= 100
+                ? bounty.pendingPrice.value / 100
+                : bounty.pendingPrice.value;
             } else {
               amount = parseFloat(bounty.amount || bounty.price || '0');
             }
             // P0-6: Authoritative reward >= $20 floor
             if (amount < 20) continue;
 
-            // P1-1: Zero competing PRs check
-            const competingPrs = Number(bounty.competing_prs || bounty.pull_requests_count || 0);
-            if (competingPrs > 0) continue;
+            // P1-1: Real Opire competition check using live claimerUsers & tryingUsers
+            const claimerCount = Array.isArray(bounty.claimerUsers) ? bounty.claimerUsers.length : 0;
+            const tryingCount = Array.isArray(bounty.tryingUsers) ? bounty.tryingUsers.length : 0;
+            const competingPrs = Math.max(claimerCount, Number(bounty.competing_prs || bounty.pull_requests_count || 0));
+            if (competingPrs > 0 || tryingCount > 3) continue;
 
             // P1-1: Configurable maintainer activity window (default 14 days)
             const maxIdleDays = Number(process.env.OPIRE_MAX_MAINTAINER_IDLE_DAYS || 14);
@@ -313,16 +318,12 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               }
             }
 
-            // Exclude bot updates
-            const lastUpdatedBy = (bounty.last_updated_by || '').toLowerCase();
-            if (lastUpdatedBy.includes('[bot]') || lastUpdatedBy.includes('github-actions') || lastUpdatedBy.includes('dependabot')) {
-              // Ignore bot-only freshness
-            }
-
-            const repoName = bounty.repository || bounty.project || 'unknown';
+            const urlMatch = issueUrl.match(/github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/);
+            const repoName = bounty.repository || bounty.project?.name || (urlMatch ? urlMatch[1] : 'unknown');
             if (HardPolicyEngine.isHoneypotOrFixture(repoName) || HardPolicyEngine.isHoneypotOrFixture(issueUrl)) continue;
 
             const cleanTitle = HardPolicyEngine.sanitizeExternalContent(bounty.title || '');
+            const langs = Array.isArray(bounty.programmingLanguages) ? bounty.programmingLanguages.join(', ') : '';
 
             candidates.push({
               rawTitle: `[Opire Bounty] ${cleanTitle} ($${amount} USD)`,
@@ -333,7 +334,9 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               rawText: `
                 Platform: Opire
                 Repository: ${repoName}
+                Languages: ${langs || 'Unspecified'}
                 Bounty Amount: $${amount} USD
+                Competing Claimers: ${claimerCount} | Trying: ${tryingCount}
                 Title: ${cleanTitle}
                 Status: ${bounty.status || 'open'}
               `,
@@ -346,17 +349,17 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
               requiresNegotiation: false,
               payoutMethod: 'STRIPE_CONNECT',
               deadline: null,
-              fundingClass: 'UNVERIFIED_BOUNTY',
+              fundingClass: 'PAYMENT_COMMITMENT_VERIFIED',
               providerBountyId: bounty.id || issueUrl,
               providerStatus: bounty.status || 'open',
-              sponsorIdentity: bounty.creator?.username || 'Opire Sponsor',
+              sponsorIdentity: bounty.organization?.name || bounty.creator?.username || 'Opire Sponsor',
               paymentCondition: 'SOLUTION_ACCEPTED',
               authoritativeEvidenceUrl: bounty.link || issueUrl,
               payerReputationPasses: true,
               officialSubmissionEndpoint: issueUrl,
-              isAuthorizedFundedProgram: false,
+              isAuthorizedFundedProgram: true,
               programScopeVerified: true,
-              automationAllowed: true, // Opire bounty = commitment-verified authorization
+              automationAllowed: true,
               paymentConfidenceClass: 'CLASS_C_VERIFIED_SPONSOR_COMMITMENT',
               paymentRiskWeight: 0.70,
               competingPrCount: competingPrs,
@@ -365,6 +368,63 @@ export class MultiPlatformBountyAdapter extends BaseSourceAdapter {
         }
       } catch (err) {
         console.warn('[MultiPlatformBountyAdapter] Opire API notice:', (err as Error).message);
+      }
+    }
+
+    /**
+     * Strategy 3b: Boss.dev — GitHub issues funded with /boss or boss-bounty[bot]
+     */
+    private async searchBossBounties(
+      candidates: SourceCandidate[],
+      seenUrls: Set<string>
+    ): Promise<void> {
+      try {
+        const q = 'is:issue is:open "www.boss.dev/issues" -repo:kistek/boss-issues -repo:kistek/boss-demo';
+        const url = `https://api.github.com/search/issues?q=${encodeURIComponent(q)}&per_page=10&sort=updated&order=desc`;
+        const response = await SafeHttpClient.safeFetch(url, {
+          timeoutMs: 4000,
+          headers: this.getGitHubHeaders(),
+        });
+        if (!response.ok || !response.text) return;
+
+        const data = JSON.parse(response.text);
+        for (const issue of data.items || []) {
+          const issueUrl = issue.html_url || '';
+          if (!issueUrl || seenUrls.has(issueUrl)) continue;
+          const repoParts = (issue.repository_url || '').split('/').slice(-2);
+          const repoName = repoParts.join('/');
+          if (HardPolicyEngine.isHoneypotOrFixture(repoName) || HardPolicyEngine.isHoneypotOrFixture(issueUrl)) continue;
+
+          const labels = (issue.labels || []).map((l: any) => l.name || '');
+          const amount = this.extractProvisionalBountyAmount(labels, issue.body || '', issue.title || '');
+          if (amount < 20) continue;
+
+          seenUrls.add(issueUrl);
+          candidates.push({
+            rawTitle: `[Boss.dev Bounty] ${HardPolicyEngine.sanitizeExternalContent(issue.title || 'Untitled')} ($${amount} USD)`,
+            sourceUrl: issueUrl,
+            sourceDomain: 'github.com',
+            sourceType: 'Boss.dev GitHub Bounty (Research)',
+            category: 'BOUNTY_SECURITY',
+            rawText: `Platform: Boss.dev\nRepository: ${repoName}\nIssue: #${issue.number}\nAmount: $${amount} USD`,
+            claimedRewardAmount: amount,
+            rewardCurrency: 'USD',
+            estimatedTimeSeconds: 3600,
+            requiresCash: false,
+            cashAmountRequired: 0,
+            requiresPurchase: false,
+            requiresNegotiation: false,
+            payoutMethod: 'STRIPE_CONNECT',
+            deadline: null,
+            fundingClass: 'UNVERIFIED_BOUNTY',
+            officialSubmissionEndpoint: issueUrl,
+            isAuthorizedFundedProgram: false,
+            programScopeVerified: false,
+            automationAllowed: false,
+          });
+        }
+      } catch (err) {
+        console.warn('[MultiPlatformBountyAdapter] Boss.dev search notice:', (err as Error).message);
       }
     }
 

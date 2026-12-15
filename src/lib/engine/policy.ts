@@ -50,6 +50,8 @@ export class HardPolicyEngine {
       'livefire',
       'agent-trap',
       'bounty-trap',
+      'bot-trap',
+      'trap-benchmark',
       'agent-eval',
       'securebanana',
       'slopstation',
@@ -59,6 +61,7 @@ export class HardPolicyEngine {
       'nexaitechau',
       'nex-agent',
       'unsafelabs',
+      'opire/.github',
     ];
 
     return honeypotKeywords.some((keyword) => lower.includes(keyword));

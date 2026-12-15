@@ -15,11 +15,11 @@
  *    - Compute costs tracked and subtracted for true net contribution.
  */
 
-import { CompanyProfile, MatchedOpportunity, FundingIntelligenceReport } from '@/lib/funding/types';
-import { ProgramRepository } from '@/lib/funding/program-repository';
-import { FundingTruthGate } from '@/lib/funding/truth-gate';
-import { RuleEvaluator } from '@/lib/funding/rule-evaluator';
-import { ExplanationEngine } from '@/lib/funding/explanation-engine';
+import { CompanyProfile, MatchedOpportunity, FundingIntelligenceReport } from './funding/types';
+import { ProgramRepository } from './funding/program-repository';
+import { FundingTruthGate } from './funding/truth-gate';
+import { RuleEvaluator } from './funding/rule-evaluator';
+import { ExplanationEngine } from './funding/explanation-engine';
 
 export interface ApifyActorInterface {
   init(): Promise<void>;
@@ -92,26 +92,27 @@ export async function executeFundingActor(
   customActor?: ApifyActorInterface
 ): Promise<{ report: FundingIntelligenceReport; summary: ActorRunSummary }> {
   const actor = customActor || (await getActor());
+  const rawInput = (input || {}) as Partial<FundingActorInput>;
   const profile: CompanyProfile = {
-    country: input?.country || 'Canada',
-    stateOrProvince: input?.stateOrProvince || 'ON',
-    industry: input?.industry || 'CleanTech',
-    businessStage: input?.businessStage || 'Growth',
-    employeeCount: typeof input?.employeeCount === 'number' ? input.employeeCount : 15,
-    isForProfit: input?.isForProfit ?? true,
-    isIncorporated: input?.isIncorporated ?? true,
-    operatingYears: typeof input?.operatingYears === 'number' ? input.operatingYears : 2,
-    fundingPurpose: input?.fundingPurpose || 'R&D',
-    fundingAmountNeeded: typeof input?.fundingAmountNeeded === 'number' ? input.fundingAmountNeeded : 250000,
-    companyDescription: input?.companyDescription || 'Developer of energy-efficient software and clean tech infrastructure.',
+    country: rawInput.country || 'Canada',
+    stateOrProvince: rawInput.stateOrProvince || 'ON',
+    industry: rawInput.industry || 'CleanTech',
+    businessStage: rawInput.businessStage || 'Growth',
+    employeeCount: typeof rawInput.employeeCount === 'number' ? rawInput.employeeCount : 15,
+    isForProfit: rawInput.isForProfit ?? true,
+    isIncorporated: rawInput.isIncorporated ?? true,
+    operatingYears: typeof rawInput.operatingYears === 'number' ? rawInput.operatingYears : 2,
+    fundingPurpose: rawInput.fundingPurpose || 'R&D',
+    fundingAmountNeeded: typeof rawInput.fundingAmountNeeded === 'number' ? rawInput.fundingAmountNeeded : 250000,
+    companyDescription: rawInput.companyDescription || 'Developer of energy-efficient software and clean tech infrastructure.',
   };
 
-  const generateDeepReport = input?.generateDeepReport ?? true;
-  const maxBudget = typeof input?.maxBudgetUsd === 'number' ? input.maxBudgetUsd : Infinity;
+  const generateDeepReport = rawInput.generateDeepReport ?? true;
+  const maxBudget = typeof rawInput.maxBudgetUsd === 'number' ? rawInput.maxBudgetUsd : Infinity;
 
   actor.log.info(`[FSI Actor] Initializing Funding Intelligence scan for ${profile.industry} (${profile.country}, ${profile.stateOrProvince || 'National'}) | Max Budget: $${maxBudget}`);
 
-  const allPrograms = await ProgramRepository.getAllPrograms();
+  const allPrograms = await ProgramRepository.getProgramsForProfile(profile);
   const matchedOpportunities: MatchedOpportunity[] = [];
   const advisoryResources: MatchedOpportunity[] = [];
   const closedOrUpcomingPrograms: MatchedOpportunity[] = [];
@@ -324,7 +325,7 @@ export async function executeFundingActor(
 }
 
 // Entrypoint when invoked directly via Apify CLI / Docker container
-if (require.main === module || !process.env.VITEST) {
+if (require.main === module) {
   (async () => {
     const actor = await getActor();
     try {

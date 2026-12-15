@@ -155,8 +155,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Retrieve verified program repository
-  const allPrograms = await ProgramRepository.getAllPrograms();
+  // Retrieve verified program repository + live official government feeds
+  const allPrograms = await ProgramRepository.getProgramsForProfile(profile);
   const matchedOpportunities: MatchedOpportunity[] = [];
   const advisoryResources: MatchedOpportunity[] = [];
   const closedOrUpcomingPrograms: MatchedOpportunity[] = [];

@@ -12,6 +12,8 @@
     "test:sales": "vitest run tests/sales/",
     "pilot": "npx tsx scripts/live-pilot-run.ts",
     "daemon": "npx tsx scripts/worker-daemon.ts",
+    "daemon:once": "npx tsx scripts/worker-daemon.ts --once",
+    "apify:publish": "npx tsx scripts/apify-publisher.ts",
     "sales-daemon": "npx tsx scripts/sales-daemon.ts"
   },
   "dependencies": {

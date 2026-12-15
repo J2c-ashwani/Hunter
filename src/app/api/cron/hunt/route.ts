@@ -25,13 +25,16 @@ export async function GET(req: NextRequest) {
     // 1. Discovery Phase
     const discovery = await discoveryWorker.runDiscoveryCycle();
 
-    // 2. Execution Phase (Autonomous-first for READY opportunities)
+    // 2. Execution Phase:
+    // Heavy repository cloning & AI solving runs in GitHub Actions (ubuntu-latest, no 60s timeout).
+    // On Vercel serverless, skip heavy execution unless ?execute=true is explicitly passed.
+    const shouldExecuteInServerless = req.nextUrl.searchParams.get('execute') === 'true';
     const settings = await db.queryOne('SELECT research_enabled, execution_emergency_stop, auto_execution_enabled FROM system_settings LIMIT 1') as any;
     const executionHalted = Boolean(settings?.execution_emergency_stop);
     const isAutoExecutionActive = Boolean(settings?.auto_execution_enabled);
 
     const executionResults: any[] = [];
-    if (!executionHalted && isAutoExecutionActive) {
+    if (shouldExecuteInServerless && !executionHalted && isAutoExecutionActive) {
       const readyOpps = await db.query(`
         SELECT id, title, reward_amount, priority_score, priority_tier, payout_method, payout_purpose_code
         FROM opportunities
@@ -39,7 +42,7 @@ export async function GET(req: NextRequest) {
           AND automation_status = 'AUTOMATION_ALLOWED'
           AND cash_required = 0
         ORDER BY priority_score DESC
-        LIMIT 3
+        LIMIT 1
       `) as any[];
 
       for (const opp of readyOpps) {

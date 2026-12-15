@@ -1,0 +1,48 @@
+name: Deploy FSI Funding Intelligence Apify Actor
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'actors/fsi-funding-intelligence/**'
+  workflow_dispatch:
+
+jobs:
+  deploy-apify-actor:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: actors/fsi-funding-intelligence
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Actor dependencies & verify TypeScript build
+        run: |
+          npm install
+          npm run build
+
+      - name: Check APIFY_TOKEN secret
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+        run: |
+          if [ -z "$APIFY_TOKEN" ]; then
+            echo "::warning::APIFY_TOKEN secret is not set. Skipping Apify Store push until secret is configured."
+            exit 0
+          fi
+          echo "APIFY_READY=true" >> $GITHUB_ENV
+
+      - name: Install Apify CLI and push Actor
+        if: env.APIFY_READY == 'true'
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+        run: |
+          npm install -g apify-cli
+          apify login --token "$APIFY_TOKEN"
+          apify push

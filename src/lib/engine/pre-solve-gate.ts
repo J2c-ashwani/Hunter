@@ -141,6 +141,11 @@ export class PreSolveGate {
     let epicResolution: EpicSubtaskResolution | undefined;
     let feasibilityResult: PreSolveFeasibilityResult | undefined;
 
+    // ── Superteam Earn Listings (non-GitHub URLs) ──
+    if (opp.source_domain === 'superteam.fun') {
+      return this.evaluateSuperteam(opp);
+    }
+
     // Parse GitHub issue URL
     const parsed = this.parseGitHubIssueUrl(opp.source_url);
     if (!parsed) {
@@ -517,6 +522,73 @@ export class PreSolveGate {
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
+
+  private static async evaluateSuperteam(opp: PreSolveOpportunityInput): Promise<PreSolveCheckResult> {
+    const blockers: string[] = [];
+    const checklist: PreSolveChecklist = {
+      issueOpen: false,
+      realBountyActive: false,
+      amountAboveMinimum: false,
+      payerVerified: false,
+      payoutRailReady: false,
+      claimMechanismKnown: true,
+      claimExecutable: false,
+      repoContributionAllowed: true,
+      forkPossible: true,
+      pushPossible: true,
+      prPossible: true,
+      competitionAcceptable: true,
+      taskNotAlreadySolved: true,
+      economicsPass: false,
+      paymentScopeConfirmed: true,
+      acceptanceCriteriaFeasible: true,
+    };
+
+    const bountyResult = await AuthoritativeBountyVerifier.verify(
+      opp.source_url,
+      opp.source_domain,
+      opp.reward_amount,
+      opp.description
+    );
+    checklist.realBountyActive = bountyResult.verified;
+    const authoritativeAmount = bountyResult.authoritativeAmount > 0 ? bountyResult.authoritativeAmount : (opp.reward_amount || 0);
+    checklist.amountAboveMinimum = authoritativeAmount >= MIN_EXECUTABLE_BOUNTY;
+    checklist.payerVerified = bountyResult.verified;
+
+    try {
+      const { SuperteamClient } = await import('../adapters/superteam-client');
+      const slug = opp.source_url.split('/listing/')[1] || opp.id;
+      const preCheck = await SuperteamClient.verifyListingBeforeSubmission(slug, authoritativeAmount, undefined, opp.id);
+      checklist.issueOpen = preCheck.eligible;
+      if (!preCheck.eligible) {
+        blockers.push(`Superteam pre-check failed: ${preCheck.reason}`);
+      }
+    } catch (err: any) {
+      blockers.push(`Superteam verification error: ${err.message}`);
+    }
+
+    const railResult = PayoutRailGate.checkReceivable(opp.source_domain, opp.payout_method);
+    checklist.payoutRailReady = railResult.receivable;
+    if (!railResult.receivable) blockers.push(`Payout rail blocked: ${railResult.blockerReason}`);
+
+    const claimResult = ClaimProtocolGate.checkClaimProtocol(opp.source_domain, opp.description);
+    checklist.claimExecutable = claimResult.claimExecutable;
+    if (!claimResult.claimExecutable) blockers.push(`Claim protocol blocked: ${claimResult.blockerReason}`);
+
+    checklist.economicsPass = checklist.realBountyActive && checklist.amountAboveMinimum && checklist.issueOpen;
+    const spendAI = Object.values(checklist).every((v) => v === true);
+
+    return {
+      spendAI,
+      checklist,
+      blockers,
+      authoritativeAmount,
+      authoritativeCurrency: bountyResult.currency || 'USDC',
+      bountyResult,
+      railResult,
+      claimResult,
+    };
+  }
 
   private static parseGitHubIssueUrl(url: string): { owner: string; repo: string; issueNumber: number } | null {
     const match = url.match(/github\.com\/([^/]+)\/([^/]+)\/issues\/(\d+)/);
