@@ -1,0 +1,17 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # Runs every 2 days at 06:00 UTC to keep Supabase free-tier PostgreSQL active (<7 day auto-pause limit)
+    - cron: '0 6 */2 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Vercel Health Endpoint (executes live PostgreSQL query)
+        run: |
+          response=$(curl -fsS --max-time 30 https://hunter-eight-ashy.vercel.app/api/health)
+          echo "$response"
+          echo "$response" | grep -q '"connected":true'
