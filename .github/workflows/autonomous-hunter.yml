@@ -64,7 +64,9 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_TIER: 'paid'
-          AI_MODEL_NAME: 'gemini-2.5-flash'
+          AI_MODEL_NAME: 'gemini-3.6-flash'
+          AI_DAILY_BURN_CAP_USD: ${{ secrets.AI_DAILY_BURN_CAP_USD || '2.00' }}
+          AI_MONTHLY_BURN_CAP_USD: ${{ secrets.AI_MONTHLY_BURN_CAP_USD || '15.00' }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GITHUB_USER: ${{ secrets.GITHUB_USER || 'J2c-ashwani' }}
           SUPERTEAM_API_KEY: ${{ secrets.SUPERTEAM_API_KEY }}

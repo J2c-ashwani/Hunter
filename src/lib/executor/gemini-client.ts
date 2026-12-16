@@ -10,14 +10,17 @@
  */
 
 import { ModelRouter, ModelTier } from './model-router';
+import { CostGovernor, AiOperationType } from '../engine/cost-governor';
 
 export interface GeminiRequestOptions {
-  model?: 'gemini-3.8-flash' | 'gemini-3.7-flash' | 'gemini-3.6-flash' | 'gemini-3.1-pro-preview' | string;
+  model?: 'gemini-3.8-flash' | 'gemini-3.7-flash' | 'gemini-3.6-flash' | 'gemini-3.5-flash-lite' | 'gemini-3.1-pro-preview' | string;
   tier?: ModelTier;
   maxOutputTokens?: number;
   temperature?: number;
   timeoutMs?: number;
   maxCostBudgetUsd?: number;
+  operation?: AiOperationType;
+  opportunityId?: string;
 }
 
 export interface GeminiResponse {
@@ -83,13 +86,13 @@ export class GeminiClient {
     options: GeminiRequestOptions = {}
   ): Promise<GeminiResponse> {
     const startTime = Date.now();
-    const model = options.model || 'gemini-3.8-flash';
+    const model = options.model || (options.tier === 'fast' ? 'gemini-3.5-flash-lite' : 'gemini-3.6-flash');
     const maxOutputTokens = options.maxOutputTokens || 8192;
     const temperature = options.temperature ?? 0.2;
     const timeoutMs = options.timeoutMs || 120000;
     const budgetCap = options.maxCostBudgetUsd || this.DEFAULT_MAX_COST_USD;
 
-    // Cost guard: refuse if cumulative cost exceeds budget
+    // 1. Per-bounty / per-call local cost guard
     if (this.cumulativeCostUsd >= budgetCap) {
       return {
         success: false,
@@ -99,6 +102,21 @@ export class GeminiClient {
         completionTokens: 0,
         estimatedCostUsd: 0,
         error: `COST_LIMIT_EXCEEDED: Cumulative API spend ($${this.cumulativeCostUsd.toFixed(4)}) exceeds per-bounty cap ($${budgetCap.toFixed(2)}).`,
+        durationMs: Date.now() - startTime,
+      };
+    }
+
+    // 2. Global persistent daily & monthly burn cap guard (CostGovernor)
+    const spendGuard = await CostGovernor.canSpend();
+    if (!spendGuard.allowed) {
+      return {
+        success: false,
+        text: '',
+        model,
+        promptTokens: 0,
+        completionTokens: 0,
+        estimatedCostUsd: 0,
+        error: spendGuard.reason || 'GLOBAL_AI_BURN_CAP_EXCEEDED',
         durationMs: Date.now() - startTime,
       };
     }
@@ -150,6 +168,16 @@ export class GeminiClient {
           const completionTokens = data.usage?.completion_tokens || 0;
           const estCost = (promptTokens / 1_000_000) * 0.15 + (completionTokens / 1_000_000) * 0.60;
           this.cumulativeCostUsd += estCost;
+          await CostGovernor.recordSpend({
+            provider: 'OPENAI',
+            model: openAiModel,
+            operation: options.operation || 'GENERAL',
+            opportunityId: options.opportunityId,
+            promptTokens,
+            completionTokens,
+            thoughtsTokens: 0,
+            costUsd: estCost,
+          });
 
           return {
             success: true,
@@ -232,17 +260,31 @@ export class GeminiClient {
         const candidate = data.candidates?.[0];
         const text = candidate?.content?.parts?.[0]?.text || '';
 
-        // Extract token usage
+        // Extract token usage (including thoughtsTokenCount billed at output rates)
         const usage = data.usageMetadata || {};
         const promptTokens = usage.promptTokenCount || 0;
-        const completionTokens = usage.candidatesTokenCount || usage.totalTokenCount
-          ? (usage.totalTokenCount || 0) - promptTokens
-          : 0;
+        const thoughtsTokens = usage.thoughtsTokenCount || 0;
+        const candidateOutTokens = usage.candidatesTokenCount || 0;
+        const totalTokens = usage.totalTokenCount || 0;
+        const completionTokens = Math.max(
+          candidateOutTokens + thoughtsTokens,
+          totalTokens > promptTokens ? totalTokens - promptTokens : 0
+        );
 
-        // Calculate cost using ModelRouter pricing table
+        // Calculate cost using ModelRouter pricing table & persist burn to ai_spend_ledger
         const estimatedCostUsd = ModelRouter.calculateCost(currentModel, promptTokens, completionTokens);
         this.cumulativeCostUsd += estimatedCostUsd;
         ModelRouter.recordSuccess(currentModel);
+        await CostGovernor.recordSpend({
+          provider: 'GEMINI',
+          model: currentModel,
+          operation: options.operation || 'GENERAL',
+          opportunityId: options.opportunityId,
+          promptTokens,
+          completionTokens,
+          thoughtsTokens,
+          costUsd: estimatedCostUsd,
+        });
 
         return {
           success: true,

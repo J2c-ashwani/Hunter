@@ -31,6 +31,7 @@ import { PostPRWorker } from '../src/lib/executor/post-pr-worker';
 import { PayoutReconciler } from '../src/lib/executor/payout-reconciler';
 import { PreSolveGate } from '../src/lib/engine/pre-solve-gate';
 import { ProviderReadinessMonitor } from '../src/lib/engine/provider-readiness-monitor';
+import { CostGovernor } from '../src/lib/engine/cost-governor';
 import { getDb, closeDb } from '../src/lib/db';
 
 console.log('================================================================');
@@ -238,6 +239,15 @@ async function executeDaemonCycle() {
       console.log(`  Bank / Other Rails:       $${(metric.bank_cleared_usd || 0).toFixed(2)} USD`);
       console.log('----------------------------------------------------------------');
     }
+
+    const econ = await CostGovernor.getEconomicsSummary();
+    console.log('----------------------------------------------------------------');
+    console.log(`  BURN vs. REVENUE GUARDRAIL:`);
+    console.log(`  Generated (Realized):     +$${econ.realizedCashUsd.toFixed(2)} USD`);
+    console.log(`  AI Burn Today / Cap:      $${econ.todayBurnUsd.toFixed(4)} / $${econ.dailyCapUsd.toFixed(2)} USD (${econ.totalCallsToday} calls)`);
+    console.log(`  AI Burn Month / Cap:      $${econ.monthBurnUsd.toFixed(4)} / $${econ.monthlyCapUsd.toFixed(2)} USD`);
+    console.log(`  Net P&L (All-Time):       ${econ.netProfitLossUsd >= 0 ? '+' : '-'}$${Math.abs(econ.netProfitLossUsd).toFixed(4)} USD`);
+    console.log('----------------------------------------------------------------');
   } catch (err: any) {
     console.error('[Daemon Error] Cycle exception (auto-recovering):', err.message);
   }

@@ -259,6 +259,22 @@ export async function initPgSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_seller_exec_target ON seller_executions(target_resource);
       CREATE INDEX IF NOT EXISTS idx_seller_exec_status ON seller_executions(status);
 
+      CREATE TABLE IF NOT EXISTS ai_spend_ledger (
+        id VARCHAR(64) PRIMARY KEY,
+        timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        provider VARCHAR(32) NOT NULL,
+        model VARCHAR(64) NOT NULL,
+        operation VARCHAR(64) NOT NULL DEFAULT 'GENERAL',
+        opportunity_id VARCHAR(64),
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        thoughts_tokens INTEGER NOT NULL DEFAULT 0,
+        cost_usd NUMERIC(12, 6) NOT NULL DEFAULT 0.0,
+        notes TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_ai_spend_timestamp ON ai_spend_ledger(timestamp DESC);
+      CREATE INDEX IF NOT EXISTS idx_ai_spend_operation ON ai_spend_ledger(operation);
+
       CREATE TABLE IF NOT EXISTS system_settings (
         id VARCHAR(32) PRIMARY KEY,
         dry_run_mode BOOLEAN NOT NULL DEFAULT FALSE,

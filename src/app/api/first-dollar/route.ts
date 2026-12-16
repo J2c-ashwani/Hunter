@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { getDb } from '@/lib/db';
+import { CostGovernor } from '@/lib/engine/cost-governor';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +19,15 @@ export interface FirstDollarScoreboardData {
   prToMergeConversionRate: number;
   expectedPipelineValueUsd: number;
   realCashPerAutonomousHour: number;
+  // Cost & Burn P&L Tracking
+  aiBurnTodayUsd: number;
+  aiBurnMonthUsd: number;
+  aiBurnAllTimeUsd: number;
+  dailyBurnCapUsd: number;
+  monthlyBurnCapUsd: number;
+  netProfitLossUsd: number;
+  burnCapReached: boolean;
+  totalAiCallsToday: number;
 }
 
 export async function GET() {
@@ -106,6 +116,7 @@ export async function GET() {
     // Real Cash per autonomous hour (based on ~10 hours runtime since deployment)
     const autonomousHours = 10.0;
     const cashPerHour = Number((bankReceived / autonomousHours).toFixed(2));
+    const economics = await CostGovernor.getEconomicsSummary();
 
     const scoreboard: FirstDollarScoreboardData = {
       authenticPayableFound: Number(payableRow?.count || 0),
@@ -121,6 +132,14 @@ export async function GET() {
       prToMergeConversionRate: conversionRate,
       expectedPipelineValueUsd: expectedPipelineValue,
       realCashPerAutonomousHour: cashPerHour,
+      aiBurnTodayUsd: economics.todayBurnUsd,
+      aiBurnMonthUsd: economics.monthBurnUsd,
+      aiBurnAllTimeUsd: economics.allTimeBurnUsd,
+      dailyBurnCapUsd: economics.dailyCapUsd,
+      monthlyBurnCapUsd: economics.monthlyCapUsd,
+      netProfitLossUsd: Number((bankReceived - economics.allTimeBurnUsd).toFixed(4)),
+      burnCapReached: economics.capReached,
+      totalAiCallsToday: economics.totalCallsToday,
     };
 
     return Response.json({ success: true, scoreboard });

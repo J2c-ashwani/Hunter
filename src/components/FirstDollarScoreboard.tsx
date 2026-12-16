@@ -34,7 +34,18 @@ export function FirstDollarScoreboard({ data, loading }: Props) {
     prToMergeConversionRate: 0,
     expectedPipelineValueUsd: 0,
     realCashPerAutonomousHour: 0,
+    aiBurnTodayUsd: 0,
+    aiBurnMonthUsd: 0,
+    aiBurnAllTimeUsd: 0,
+    dailyBurnCapUsd: 2.0,
+    monthlyBurnCapUsd: 15.0,
+    netProfitLossUsd: 0,
+    burnCapReached: false,
+    totalAiCallsToday: 0,
   };
+
+  const netPnl = Number(sb.netProfitLossUsd || 0);
+  const netPositive = netPnl >= 0;
 
   return (
     <div className="rounded-2xl bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-emerald-500/40 p-6 shadow-2xl space-y-6">
@@ -88,6 +99,34 @@ export function FirstDollarScoreboard({ data, loading }: Props) {
           <span className="text-xs text-slate-400 font-mono">Real Cash / Autonomous Hour:</span>
           <span className="text-sm font-mono font-bold text-emerald-400">
             ${(sb.realCashPerAutonomousHour || 0).toFixed(2)}/hr
+          </span>
+        </div>
+      </div>
+
+      {/* Paid API Burn vs. Revenue Guardrail Bar */}
+      <div className={`grid grid-cols-1 sm:grid-cols-4 gap-3 p-3.5 rounded-xl border ${sb.burnCapReached ? 'bg-rose-950/30 border-rose-500/60' : 'bg-slate-950/90 border-slate-800'}`}>
+        <div className="flex flex-col justify-between px-2">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Generated (Realized Cash)</span>
+          <span className="text-base font-mono font-bold text-emerald-400 mt-0.5">
+            +${(Number(sb.realizedCashUsd) || 0).toFixed(2)} USD
+          </span>
+        </div>
+        <div className="flex flex-col justify-between px-2">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">AI Burn Today ({sb.totalAiCallsToday || 0} calls)</span>
+          <span className={`text-base font-mono font-bold mt-0.5 ${sb.burnCapReached ? 'text-rose-400' : 'text-amber-400'}`}>
+            ${(Number(sb.aiBurnTodayUsd) || 0).toFixed(4)} / ${(Number(sb.dailyBurnCapUsd) || 2).toFixed(2)} cap
+          </span>
+        </div>
+        <div className="flex flex-col justify-between px-2">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">AI Burn Month / All-Time</span>
+          <span className="text-base font-mono font-bold text-slate-200 mt-0.5">
+            ${(Number(sb.aiBurnMonthUsd) || 0).toFixed(4)} / ${(Number(sb.aiBurnAllTimeUsd) || 0).toFixed(4)}
+          </span>
+        </div>
+        <div className="flex flex-col justify-between px-2">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Net P&amp;L (Generated − Burned)</span>
+          <span className={`text-base font-mono font-black mt-0.5 ${netPositive ? 'text-emerald-400' : 'text-rose-400'}`}>
+            {netPositive ? '+' : '-'}${Math.abs(netPnl).toFixed(4)} USD
           </span>
         </div>
       </div>

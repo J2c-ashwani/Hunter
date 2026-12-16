@@ -75,6 +75,7 @@ Instructions:
     try {
       const res = await GeminiClient.generateContent(prompt, {
         tier: 'fast',
+        operation: 'FUNDING_EXPLANATION',
         maxOutputTokens: 1024,
         temperature: 0.2,
         timeoutMs: 12000,

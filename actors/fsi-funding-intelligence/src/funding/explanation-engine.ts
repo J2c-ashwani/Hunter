@@ -51,7 +51,7 @@ Respond ONLY with valid JSON matching:
   "actionableSteps": ["<step 1>", "<step 2>"]
 }`;
 
-      const model = process.env.AI_MODEL_NAME || 'gemini-2.5-flash';
+      const model = process.env.AI_MODEL_NAME || 'gemini-3.5-flash-lite';
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12000);
       try {

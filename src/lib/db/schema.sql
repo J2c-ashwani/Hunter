@@ -247,3 +247,20 @@ CREATE TABLE IF NOT EXISTS source_adapters (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ai_spend_ledger (
+  id TEXT PRIMARY KEY,
+  timestamp TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  operation TEXT NOT NULL DEFAULT 'GENERAL',
+  opportunity_id TEXT,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  thoughts_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0.0,
+  notes TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_spend_timestamp ON ai_spend_ledger(timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_spend_operation ON ai_spend_ledger(operation);
