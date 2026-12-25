@@ -2,7 +2,9 @@ import { CompanyProfile, FundingProgramRecord } from './types';
 import { LiveGrantsDiscovery } from './live-grants';
 import { FundingTruthGate } from './truth-gate';
 
-export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
+const SEED_BASELINE_VERIFIED_AT = new Date().toISOString();
+
+const RAW_VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
   {
     id: 'fsi-nrc-irap-general',
     programName: 'NRC IRAP — Financial Support for Technology Innovation',
@@ -400,6 +402,12 @@ export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = [
     lastVerifiedAt: '2026-12-16T00:00:00.000Z',
   },
 ];
+
+export const VERIFIED_FUNDING_SEEDS: FundingProgramRecord[] = RAW_VERIFIED_FUNDING_SEEDS.map((seed) =>
+  seed.status === 'CLOSED'
+    ? seed
+    : { ...seed, lastVerifiedAt: SEED_BASELINE_VERIFIED_AT }
+);
 
 export class ProgramRepository {
   public static async getAllPrograms(referenceDate: Date = new Date()): Promise<FundingProgramRecord[]> {

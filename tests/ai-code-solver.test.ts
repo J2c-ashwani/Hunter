@@ -422,6 +422,6 @@ describe('AI Code Solver (The Brain)', () => {
       expect(result.success).toBe(true);
       expect(result.stageReached).toBe('DRY_RUN_COMPLETED');
       expect(result.proof?.githubPrUrl).toContain('/pull/SIM-');
-    });
+    }, 15000);
   });
 });

@@ -77,4 +77,13 @@ jobs:
           OPIRE_STRIPE_EXTERNALLY_VERIFIED: 'true'
           OPIRE_STRIPE_ACCOUNT_ID: ${{ secrets.OPIRE_STRIPE_ACCOUNT_ID }}
           OPIRE_STRIPE_EVIDENCE_REF: ${{ secrets.OPIRE_STRIPE_EVIDENCE_REF }}
+          AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+          INTERNAL_WORKER_SECRET: ${{ secrets.INTERNAL_WORKER_SECRET }}
+          OWNER_FULL_NAME: 'Ashwani Kumar'
+          OWNER_PAYPAL_EMAIL: ${{ secrets.OWNER_PAYPAL_EMAIL }}
+          PAYPAL_CLIENT_ID: ${{ secrets.PAYPAL_CLIENT_ID }}
+          PAYPAL_CLIENT_SECRET: ${{ secrets.PAYPAL_CLIENT_SECRET }}
+          PAYPAL_ENVIRONMENT: ${{ secrets.PAYPAL_ENVIRONMENT || 'live' }}
+          BASE_USDC_PAYOUT_ADDRESS: ${{ secrets.BASE_USDC_PAYOUT_ADDRESS }}
+          NEVERMINED_API_KEY: ${{ secrets.NEVERMINED_API_KEY }}
         run: npm run daemon:once

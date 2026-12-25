@@ -3,6 +3,16 @@
   "framework": "nextjs",
   "buildCommand": "npm run build",
   "installCommand": "npm ci",
+  "crons": [
+    {
+      "path": "/api/health",
+      "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/cron/hunt",
+      "schedule": "30 6 * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
