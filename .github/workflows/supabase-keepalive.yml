@@ -2,14 +2,44 @@ name: Supabase Keep-Alive
 
 on:
   schedule:
-    # Runs every 2 days at 06:00 UTC to keep Supabase free-tier PostgreSQL active (<7 day auto-pause limit)
-    - cron: '0 6 */2 * *'
+    # Runs every 12 hours to keep Supabase REST + PostgreSQL continuously active (<7 day auto-pause limit)
+    - cron: '0 */12 * * *'
   workflow_dispatch:
 
 jobs:
   ping-health:
     runs-on: ubuntu-latest
     steps:
+      - name: Ping Supabase REST API
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::warning::SUPABASE_URL or SUPABASE_ANON_KEY not set, skipping REST ping"
+            exit 0
+          fi
+          curl -fsS --max-time 20 -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            "$SUPABASE_URL/rest/v1/opportunities?select=id&limit=1" > /dev/null
+          echo "Supabase REST ping succeeded"
+
+      - name: Ping PostgreSQL Directly
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::warning::DATABASE_URL secret is not set"
+            exit 1
+          fi
+          npm --prefix /tmp install --no-save pg@8.23.0 >/dev/null 2>&1
+          NODE_PATH=/tmp/node_modules node -e '
+            const { Pool } = require("pg");
+            const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15000 });
+            pool.query("SELECT NOW() AS keepalive_ts, count(*)::int AS opp_count FROM opportunities")
+              .then(r => { console.log("PG keepalive OK:", r.rows[0]); return pool.end(); })
+              .catch(e => { console.error("PG keepalive failed:", e.code, e.message); process.exit(1); });
+          '
+
       - name: Ping Vercel Health Endpoint (executes live PostgreSQL query)
         run: |
           response=$(curl -fsS --max-time 30 https://hunter-eight-ashy.vercel.app/api/health)

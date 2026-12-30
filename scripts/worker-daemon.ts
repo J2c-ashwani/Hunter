@@ -50,8 +50,10 @@ const executionWorker = new ExecutionWorker();
 const payoutWorker = new PayoutMonitorWorker();
 
 let cycleCount = 0;
+let lastCycleFailed = false;
 
 async function executeDaemonCycle() {
+  lastCycleFailed = false;
   cycleCount++;
   const timestamp = new Date().toISOString();
   const now = timestamp;
@@ -249,6 +251,7 @@ async function executeDaemonCycle() {
     console.log(`  Net P&L (All-Time):       ${econ.netProfitLossUsd >= 0 ? '+' : '-'}$${Math.abs(econ.netProfitLossUsd).toFixed(4)} USD`);
     console.log('----------------------------------------------------------------');
   } catch (err: any) {
+    lastCycleFailed = true;
     console.error('[Daemon Error] Cycle exception (auto-recovering):', err.message);
   }
 }
@@ -265,12 +268,13 @@ const isOnce = process.argv.includes('--once');
 
 // Initial cycle (wrapped to prevent crash on first run)
 executeDaemonCycle().catch((err) => {
+  lastCycleFailed = true;
   console.error('[Daemon] Initial cycle failed (will retry on next interval):', err.message);
 }).finally(async () => {
   if (isOnce) {
-    console.log('[Daemon] Single-cycle run (--once) completed. Exiting.');
+    console.log(`[Daemon] Single-cycle run (--once) completed (failed=${lastCycleFailed}). Exiting.`);
     await closeDb();
-    process.exit(0);
+    process.exit(lastCycleFailed ? 1 : 0);
   }
 });
 
